@@ -46,20 +46,21 @@ void main() {
     await tester.pumpWidget(TimmerApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('定时器'), findsOneWidget);
-    expect(find.text('25:00'), findsOneWidget);
+    expect(find.text('运动打卡计时'), findsOneWidget);
+    expect(find.text('15:00'), findsOneWidget);
     expect(find.text('计时记录'), findsOneWidget);
+    expect(find.text('今日待打卡'), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
 
-    // Switch preset to 1 minute.
-    await tester.tap(find.text('快速提醒 · 1分钟'));
+    // Switch preset to 1 minute Plank.
+    await tester.tap(find.text('平板支撑 · 1分钟'));
     await tester.pumpAndSettle();
     expect(find.text('01:00'), findsOneWidget);
 
     // Start countdown.
     await tester.tap(find.byKey(const Key('btn_start_timer')));
     await tester.pump();
-    expect(find.text('倒计时中'), findsOneWidget);
+    expect(find.text('训练中'), findsOneWidget);
     expect(find.byKey(const Key('btn_pause_timer')), findsOneWidget);
 
     // Typing 'r' into search field must NOT trigger reset shortcut.
@@ -74,6 +75,17 @@ void main() {
     await tester.tap(find.byKey(const Key('btn_reset_timer')));
     await tester.pumpAndSettle();
     expect(controller.isIdle, isTrue);
+
+    // Switch desktop right pane to 打卡成就 and adjust daily goal.
+    await tester.tap(find.byKey(const Key('daily_checkin_banner')));
+    await tester.pumpAndSettle();
+    expect(find.text('每日打卡目标'), findsOneWidget);
+    expect(find.text('近 28 天打卡日历'), findsOneWidget);
+    expect(find.text('运动成就徽章'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('chip_goal_30')));
+    await tester.pumpAndSettle();
+    expect(controller.dailyGoalMinutes, 30);
   });
 
   testWidgets('mobile narrow layout uses bottom navigation bar and switches tabs', (
@@ -92,15 +104,37 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.text('25:00'), findsOneWidget);
+    expect(find.text('15:00'), findsOneWidget);
 
-    // Switch to records tab.
+    // Switch to check-in motivation tab, then records tab.
+    await tester.tap(find.text('打卡'));
+    await tester.pumpAndSettle();
+    expect(find.text('每日打卡目标'), findsOneWidget);
+
     await tester.tap(find.text('记录'));
     await tester.pumpAndSettle();
     expect(find.text('暂无计时记录'), findsOneWidget);
 
-    // Switch back to timer tab and verify custom duration dialog works.
-    await tester.tap(find.text('倒计时'));
+    // Switch back to workout tab and verify custom duration dialog works.
+    await tester.tap(find.text('运动'));
+    await tester.pumpAndSettle();
+
+    // Verify 360px narrow AppBar with running pill on non-timer tab does not overflow.
+    tester.view.physicalSize = const Size(360, 760);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('btn_start_timer')));
+    await tester.pump();
+    await tester.tap(find.text('打卡'));
+    await tester.pumpAndSettle();
+    expect(find.text('15:00'), findsWidgets);
+    await tester.tap(find.text('运动'));
+    await tester.pumpAndSettle();
+    final resetBtn = find.byKey(const Key('btn_reset_timer'));
+    await tester.ensureVisible(resetBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(resetBtn);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(400, 820);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('btn_custom_duration')));
@@ -114,7 +148,7 @@ void main() {
 
     expect(find.text('00:30'), findsOneWidget);
 
-    // Complete a 2-second timer and verify record appears on narrow Records tab.
+    // Complete a 2-second workout and verify celebration dialog & unlocked badge.
     await controller.setCustomDuration(
       const Duration(seconds: 2),
       customTitle: '快速测试',
@@ -126,7 +160,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     await tester.pumpAndSettle();
 
-    expect(find.text('倒计时结束'), findsOneWidget);
+    expect(find.text('运动打卡成功！'), findsOneWidget);
+    expect(find.text('+30 XP'), findsOneWidget);
+    expect(find.text('新解锁成就 · 初次流汗'), findsOneWidget);
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
 
@@ -214,7 +250,7 @@ void main() {
     await tester.tap(find.text('保存预设'));
     await tester.pumpAndSettle();
 
-    expect(find.text('早会同步 · 25分钟'), findsOneWidget);
+    expect(find.text('早会同步 · 15分钟'), findsOneWidget);
     expect(controller.note, '站会汇报');
 
     // Open Preset Manager dialog, edit and delete a preset, then restore defaults.

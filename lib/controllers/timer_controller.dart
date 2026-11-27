@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/timer_preset.dart';
 import '../models/timer_record.dart';
 import '../models/timer_snapshot.dart';
+import '../models/workout_stats.dart';
 import '../services/timer_feedback_service.dart';
 import '../services/timer_storage_service.dart';
 import '../utils/duration_formatter.dart';
@@ -48,21 +49,39 @@ class TimerController extends ChangeNotifier {
   bool _disposed = false;
 
   TimerRunState _state = TimerRunState.idle;
-  String _title = '番茄专注';
-  String _note = '';
-  int _plannedSeconds = 1500;
-  int _remainingMs = 1500 * 1000;
+  String _title = 'HIIT 燃脂';
+  String _note = '高强度冲刺与间歇恢复交替';
+  int _plannedSeconds = 900;
+  int _remainingMs = 900 * 1000;
   DateTime? _targetEnd;
   DateTime? _startedAt;
-  String? _selectedPresetId = 'preset_25m';
+  String? _selectedPresetId = 'preset_hiit_15m';
 
   List<TimerRecord> _records = [];
   List<TimerPreset> _presets = TimerPreset.defaultPresets();
   bool _soundEnabled = true;
   ThemeMode _themeMode = ThemeMode.system;
+  int _dailyGoalMinutes = 20;
 
   TimerRecord? _lastCompletedRecord;
+  WorkoutReward? _lastReward;
   bool _hasUnacknowledgedCompletion = false;
+  bool _isQuickRest = false;
+  String? _restFinishedWorkoutTitle;
+  ({
+    String title,
+    String note,
+    int plannedSeconds,
+    String? selectedPresetId,
+  })? _preRestWorkout;
+
+  int _dataRevision = 0;
+  int _cachedSummaryRevision = -1;
+  DateTime? _cachedSummaryDayKey;
+  WorkoutSummary? _cachedWorkoutSummary;
+  int _cachedStatsRevision = -1;
+  DateTime? _cachedStatsDayKey;
+  TimerStats? _cachedStats;
 
   TimerRunState get state => _state;
   String get title => _title;
@@ -77,8 +96,12 @@ class TimerController extends ChangeNotifier {
   List<TimerPreset> get presets => List.unmodifiable(_presets);
   bool get soundEnabled => _soundEnabled;
   ThemeMode get themeMode => _themeMode;
+  int get dailyGoalMinutes => _dailyGoalMinutes;
   TimerRecord? get lastCompletedRecord => _lastCompletedRecord;
+  WorkoutReward? get lastReward => _lastReward;
   bool get hasUnacknowledgedCompletion => _hasUnacknowledgedCompletion;
+  bool get isQuickRest => _isQuickRest;
+  String? get restFinishedWorkoutTitle => _restFinishedWorkoutTitle;
 
   bool get isIdle => _state == TimerRunState.idle;
   bool get isRunning => _state == TimerRunState.running;
@@ -97,7 +120,7 @@ class TimerController extends ChangeNotifier {
   }
 
   bool get canCompleteEarly =>
-      (isRunning || isPaused) && elapsedSeconds >= 1;
+      (isRunning || isPaused) && !_isQuickRest && elapsedSeconds >= 1;
 
   double get progress {
     if (_plannedSeconds <= 0) return 0.0;
@@ -120,6 +143,8 @@ class TimerController extends ChangeNotifier {
     _presets = _storage.loadPresets();
     _soundEnabled = _storage.loadSoundEnabled();
     _themeMode = _storage.loadThemeMode();
+    _dailyGoalMinutes = _storage.loadDailyGoalMinutes();
+    _invalidateDerivedCaches();
 
     final snapshot = _storage.loadSnapshot();
     if (snapshot != null) {
@@ -297,6 +322,11 @@ class TimerController extends ChangeNotifier {
 
   Future<void> reset() async {
     _stopTicker();
+    if (_isQuickRest && _preRestWorkout != null) {
+      _restorePreRestWorkout();
+    }
+    _isQuickRest = false;
+    _preRestWorkout = null;
     _state = TimerRunState.idle;
     _remainingMs = _plannedSeconds * 1000;
     _targetEnd = null;
@@ -332,7 +362,7 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<TimerRecord?> completeEarly() async {
-    if (!canCompleteEarly) return null;
+    if (!canCompleteEarly || _isQuickRest) return null;
 
     _syncRemainingFromClock();
     _stopTicker();
@@ -353,12 +383,16 @@ class TimerController extends ChangeNotifier {
     );
 
     // Transition synchronously before async I/O so double-taps cannot log duplicates.
+    final previousRecords = _records;
     _state = TimerRunState.idle;
     _remainingMs = _plannedSeconds * 1000;
     _targetEnd = null;
     _startedAt = null;
     _hasUnacknowledgedCompletion = false;
-    _records = [record, ..._records];
+    _records = [record, ..._records]
+      ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
+    _invalidateDerivedCaches();
+    _lastReward = _buildReward(record, previousRecords: previousRecords);
     _safeNotifyListeners();
 
     await _storage.saveRecords(_records);
@@ -373,9 +407,17 @@ class TimerController extends ChangeNotifier {
     await _feedback.stopCompletionAlert();
   }
 
+  void clearRestFinishedNotice() {
+    if (_restFinishedWorkoutTitle == null) return;
+    _restFinishedWorkoutTitle = null;
+    _safeNotifyListeners();
+  }
+
   Future<void> restartFromCompletion() async {
     _stopTicker();
     final current = _now();
+    _isQuickRest = false;
+    _preRestWorkout = null;
     _hasUnacknowledgedCompletion = false;
     _remainingMs = _plannedSeconds * 1000;
     _startedAt = current;
@@ -387,6 +429,48 @@ class TimerController extends ChangeNotifier {
     await _feedback.stopCompletionAlert();
     await _feedback.triggerTapFeedback();
     await _persistSnapshot();
+  }
+
+  Future<void> startQuickRest({
+    Duration duration = const Duration(minutes: 1),
+  }) async {
+    _stopTicker();
+    final current = _now();
+    final seconds = duration.inSeconds.clamp(1, maxDurationSeconds);
+    if (!_isQuickRest) {
+      _preRestWorkout = (
+        title: _title,
+        note: _note,
+        plannedSeconds: _plannedSeconds,
+        selectedPresetId: _selectedPresetId,
+      );
+    }
+    _isQuickRest = true;
+    _restFinishedWorkoutTitle = null;
+    _hasUnacknowledgedCompletion = false;
+    _selectedPresetId = null;
+    _title = '组间休息';
+    _note = '调整呼吸，准备下一组';
+    _plannedSeconds = seconds;
+    _remainingMs = seconds * 1000;
+    _startedAt = current;
+    _state = TimerRunState.running;
+    _targetEnd = current.add(Duration(milliseconds: _remainingMs));
+    _startTicker();
+    _safeNotifyListeners();
+
+    await _feedback.stopCompletionAlert();
+    await _feedback.triggerTapFeedback();
+    await _persistSnapshot();
+  }
+
+  void _restorePreRestWorkout() {
+    final prev = _preRestWorkout;
+    if (prev == null) return;
+    _title = prev.title;
+    _note = prev.note;
+    _plannedSeconds = prev.plannedSeconds;
+    _selectedPresetId = prev.selectedPresetId;
   }
 
   /// Advances or syncs the timer state using the injected clock.
@@ -412,9 +496,28 @@ class TimerController extends ChangeNotifier {
     required bool playAlert,
   }) async {
     _stopTicker();
+    _targetEnd = null;
+
+    if (_isQuickRest) {
+      _isQuickRest = false;
+      _restorePreRestWorkout();
+      _preRestWorkout = null;
+      _state = TimerRunState.idle;
+      _remainingMs = _plannedSeconds * 1000;
+      _startedAt = null;
+      _hasUnacknowledgedCompletion = false;
+      _restFinishedWorkoutTitle = _title;
+      _safeNotifyListeners();
+
+      await _persistSnapshot();
+      if (playAlert && _soundEnabled) {
+        await _feedback.playCompletionAlert();
+      }
+      return;
+    }
+
     _remainingMs = 0;
     _state = TimerRunState.completed;
-    _targetEnd = null;
 
     final started =
         _startedAt ?? completedAt.subtract(Duration(seconds: _plannedSeconds));
@@ -430,9 +533,12 @@ class TimerController extends ChangeNotifier {
       note: _note,
     );
 
+    final previousRecords = _records;
     _records = [record, ..._records]
       ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
+    _invalidateDerivedCaches();
     _lastCompletedRecord = record;
+    _lastReward = _buildReward(record, previousRecords: previousRecords);
     _hasUnacknowledgedCompletion = true;
     _safeNotifyListeners();
 
@@ -442,6 +548,70 @@ class TimerController extends ChangeNotifier {
     if (playAlert && _soundEnabled) {
       await _feedback.playCompletionAlert();
     }
+  }
+
+  WorkoutReward _buildReward(
+    TimerRecord record, {
+    required List<TimerRecord> previousRecords,
+  }) {
+    final before = WorkoutCalculator.computeSummary(
+      records: previousRecords,
+      dailyGoalMinutes: _dailyGoalMinutes,
+      now: _now(),
+    );
+    final after = WorkoutCalculator.computeSummary(
+      records: _records,
+      dailyGoalMinutes: _dailyGoalMinutes,
+      now: _now(),
+    );
+    final beforeUnlocked = before.badges
+        .where((b) => b.unlocked)
+        .map((b) => b.id)
+        .toSet();
+    final newlyUnlocked = after.badges
+        .where((b) => b.unlocked && !beforeUnlocked.contains(b.id))
+        .toList();
+    final goalJustReached = !before.todayGoalMet && after.todayGoalMet;
+
+    return WorkoutReward(
+      record: record,
+      earnedXp: WorkoutCalculator.xpForRecord(record),
+      newlyUnlockedBadges: newlyUnlocked,
+      goalJustReached: goalJustReached,
+      currentStreak: after.currentStreak,
+      encouragement: WorkoutCalculator.buildEncouragement(
+        record: record,
+        summary: after,
+        goalJustReached: goalJustReached,
+        newlyUnlockedBadges: newlyUnlocked,
+      ),
+    );
+  }
+
+  Future<void> setDailyGoalMinutes(int minutes) async {
+    _dailyGoalMinutes = minutes.clamp(5, 240);
+    _invalidateDerivedCaches();
+    _safeNotifyListeners();
+    await _storage.saveDailyGoalMinutes(_dailyGoalMinutes);
+  }
+
+  WorkoutSummary computeWorkoutSummary() {
+    final now = _now();
+    final dayKey = DateTime.utc(now.year, now.month, now.day);
+    if (_cachedWorkoutSummary != null &&
+        _cachedSummaryRevision == _dataRevision &&
+        _cachedSummaryDayKey == dayKey) {
+      return _cachedWorkoutSummary!;
+    }
+    final summary = WorkoutCalculator.computeSummary(
+      records: _records,
+      dailyGoalMinutes: _dailyGoalMinutes,
+      now: now,
+    );
+    _cachedWorkoutSummary = summary;
+    _cachedSummaryRevision = _dataRevision;
+    _cachedSummaryDayKey = dayKey;
+    return summary;
   }
 
   Future<TimerPreset> addPreset({
@@ -580,12 +750,14 @@ class TimerController extends ChangeNotifier {
     _records = _records
         .map((r) => r.id == id ? r.copyWith(note: trimmed) : r)
         .toList();
+    _invalidateDerivedCaches();
     _safeNotifyListeners();
     await _storage.saveRecords(_records);
   }
 
   Future<void> deleteRecord(String id) async {
     _records = _records.where((r) => r.id != id).toList();
+    _invalidateDerivedCaches();
     _safeNotifyListeners();
     await _storage.saveRecords(_records);
   }
@@ -594,12 +766,14 @@ class TimerController extends ChangeNotifier {
     if (_records.any((r) => r.id == record.id)) return;
     _records = [record, ..._records]
       ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
+    _invalidateDerivedCaches();
     _safeNotifyListeners();
     await _storage.saveRecords(_records);
   }
 
   Future<void> clearRecords() async {
     _records = [];
+    _invalidateDerivedCaches();
     _safeNotifyListeners();
     await _storage.saveRecords(_records);
   }
@@ -646,6 +820,12 @@ class TimerController extends ChangeNotifier {
 
   TimerStats computeStats() {
     final now = _now();
+    final dayKey = DateTime.utc(now.year, now.month, now.day);
+    if (_cachedStats != null &&
+        _cachedStatsRevision == _dataRevision &&
+        _cachedStatsDayKey == dayKey) {
+      return _cachedStats!;
+    }
     final todayStart = DateTime(now.year, now.month, now.day);
 
     var todayCount = 0;
@@ -664,13 +844,23 @@ class TimerController extends ChangeNotifier {
       }
     }
 
-    return TimerStats(
+    final stats = TimerStats(
       todayCount: todayCount,
       todaySeconds: todaySeconds,
       totalCount: _records.length,
       totalSeconds: totalSeconds,
       completedCount: completedCount,
     );
+    _cachedStats = stats;
+    _cachedStatsRevision = _dataRevision;
+    _cachedStatsDayKey = dayKey;
+    return stats;
+  }
+
+  void _invalidateDerivedCaches() {
+    _dataRevision++;
+    _cachedWorkoutSummary = null;
+    _cachedStats = null;
   }
 
   List<TimerRecord> filteredRecords({

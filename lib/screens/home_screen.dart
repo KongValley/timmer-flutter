@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../controllers/timer_controller.dart';
+import '../models/workout_stats.dart';
 import '../utils/duration_formatter.dart';
+import '../widgets/motivation_pane.dart';
 import '../widgets/records_pane.dart';
 import '../widgets/timer_pane.dart';
+import '../widgets/workout_celebration_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -21,6 +24,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _mobileTabIndex = 0;
+  int _desktopRightTabIndex = 0;
   bool _completionDialogOpen = false;
   String? _lastShownRecordId;
 
@@ -51,6 +55,29 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onControllerChanged() {
     if (!mounted) return;
     _checkCompletionDialog();
+    _checkRestFinishedNotice();
+  }
+
+  void _checkRestFinishedNotice() {
+    final restTitle = widget.controller.restFinishedWorkoutTitle;
+    if (restTitle == null) return;
+    widget.controller.clearRestFinishedNotice();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('组间休息结束，已恢复“$restTitle”，随时开始下一组！'),
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(
+            label: '开始下一组',
+            onPressed: widget.controller.start,
+          ),
+        ),
+      );
+    });
   }
 
   void _checkCompletionDialog() {
@@ -66,38 +93,37 @@ class _HomeScreenState extends State<HomeScreen> {
     _lastShownRecordId = record.id;
     _completionDialogOpen = true;
 
+    final reward =
+        controller.lastReward ??
+        WorkoutReward(
+          record: record,
+          earnedXp: WorkoutCalculator.xpForRecord(record),
+          newlyUnlockedBadges: const [],
+          goalJustReached: false,
+          currentStreak: controller.computeWorkoutSummary().currentStreak,
+          encouragement: '漂亮完成“${record.title}”！继续保持热爱与坚持。',
+        );
+
     showDialog<void>(
       context: context,
       barrierDismissible: true,
-      builder: (dialogContext) => AlertDialog(
-        icon: Icon(
-          Icons.notifications_active_rounded,
-          size: 40,
-          color: Theme.of(dialogContext).colorScheme.secondary,
-        ),
-        title: const Text('倒计时结束'),
-        content: Text(
-          '“${record.title}”已完成，用时 ${DurationFormatter.formatHumanDuration(record.actualDurationSeconds)}，记录已自动保存。',
-          textAlign: TextAlign.center,
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: [
-          OutlinedButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              controller.acknowledgeCompletion();
-            },
-            child: const Text('知道了'),
-          ),
-          FilledButton.icon(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              controller.restartFromCompletion();
-            },
-            icon: const Icon(Icons.replay_rounded),
-            label: const Text('再来一次'),
-          ),
-        ],
+      builder: (dialogContext) => WorkoutCelebrationDialog(
+        reward: reward,
+        onAcknowledge: () {
+          Navigator.of(dialogContext).pop();
+          controller.acknowledgeCompletion();
+        },
+        onRestart: () {
+          Navigator.of(dialogContext).pop();
+          controller.restartFromCompletion();
+        },
+        onQuickRest: () {
+          Navigator.of(dialogContext).pop();
+          controller.startQuickRest();
+          if (mounted) {
+            setState(() => _mobileTabIndex = 0);
+          }
+        },
       ),
     ).whenComplete(() {
       _completionDialogOpen = false;
@@ -160,6 +186,7 @@ class _HomeScreenState extends State<HomeScreen> {
       animation: widget.controller,
       builder: (context, _) {
         final controller = widget.controller;
+        final summary = controller.computeWorkoutSummary();
 
         return FocusScope(
           autofocus: isDesktopPlatform,
@@ -173,18 +200,22 @@ class _HomeScreenState extends State<HomeScreen> {
                   title: Row(
                     children: [
                       Icon(
-                        Icons.hourglass_bottom_rounded,
+                        Icons.directions_run_rounded,
                         color: Theme.of(context).colorScheme.primary,
                       ),
                       const SizedBox(width: 8),
-                      const Text(
-                        '定时器',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                      const Flexible(
+                        child: Text(
+                          '运动打卡计时',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                       if (!isWide &&
-                          _mobileTabIndex == 1 &&
+                          _mobileTabIndex != 0 &&
                           (controller.isRunning || controller.isPaused)) ...[
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
                         _MiniRunningPill(
                           displaySeconds: controller.displaySeconds,
                           isPaused: controller.isPaused,
@@ -228,7 +259,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           Expanded(
                             flex: 5,
-                            child: TimerPane(controller: controller),
+                            child: TimerPane(
+                              controller: controller,
+                              onOpenMotivation: () =>
+                                  setState(() => _desktopRightTabIndex = 1),
+                            ),
                           ),
                           VerticalDivider(
                             width: 1,
@@ -239,14 +274,65 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           Expanded(
                             flex: 6,
-                            child: RecordsPane(controller: controller),
+                            child: Column(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    12,
+                                    20,
+                                    4,
+                                  ),
+                                  child: SegmentedButton<int>(
+                                    selected: {_desktopRightTabIndex},
+                                    onSelectionChanged: (values) {
+                                      setState(
+                                        () => _desktopRightTabIndex = values.first,
+                                      );
+                                    },
+                                    segments: [
+                                      ButtonSegment<int>(
+                                        value: 0,
+                                        icon: const Icon(Icons.history_rounded),
+                                        label: Text(
+                                          '运动记录 (${controller.records.length})',
+                                        ),
+                                      ),
+                                      ButtonSegment<int>(
+                                        value: 1,
+                                        icon: const Icon(
+                                          Icons.local_fire_department_rounded,
+                                        ),
+                                        label: Text(
+                                          '打卡成就 (${summary.unlockedBadgeCount}/${summary.badges.length})',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Expanded(
+                                  child: IndexedStack(
+                                    index: _desktopRightTabIndex,
+                                    children: [
+                                      RecordsPane(controller: controller),
+                                      MotivationPane(controller: controller),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       )
                     : IndexedStack(
                         index: _mobileTabIndex,
                         children: [
-                          TimerPane(controller: controller),
+                          TimerPane(
+                            controller: controller,
+                            onOpenMotivation: () =>
+                                setState(() => _mobileTabIndex = 1),
+                          ),
+                          MotivationPane(controller: controller),
                           RecordsPane(
                             controller: controller,
                             onRecordApplied: () =>
@@ -261,10 +347,27 @@ class _HomeScreenState extends State<HomeScreen> {
                         onDestinationSelected: (index) =>
                             setState(() => _mobileTabIndex = index),
                         destinations: [
+                          const NavigationDestination(
+                            icon: Icon(Icons.fitness_center_outlined),
+                            selectedIcon: Icon(Icons.fitness_center_rounded),
+                            label: '运动',
+                          ),
                           NavigationDestination(
-                            icon: const Icon(Icons.timer_outlined),
-                            selectedIcon: const Icon(Icons.timer_rounded),
-                            label: '倒计时',
+                            icon: Badge(
+                              isLabelVisible: summary.currentStreak > 0,
+                              label: Text('${summary.currentStreak}天'),
+                              child: const Icon(
+                                Icons.local_fire_department_outlined,
+                              ),
+                            ),
+                            selectedIcon: Badge(
+                              isLabelVisible: summary.currentStreak > 0,
+                              label: Text('${summary.currentStreak}天'),
+                              child: const Icon(
+                                Icons.local_fire_department_rounded,
+                              ),
+                            ),
+                            label: '打卡',
                           ),
                           NavigationDestination(
                             icon: Badge(

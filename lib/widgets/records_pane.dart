@@ -584,7 +584,7 @@ class _EmptyRecordsView extends StatelessWidget {
             Text(
               hasAnyRecords
                   ? '试试清空搜索关键词或切换筛选标签'
-                  : '完成倒计时或点击“完成记录”后，记录会自动保存在这里',
+                  : '完成倒计时或点击“完成打卡”后，记录会自动保存在这里',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,

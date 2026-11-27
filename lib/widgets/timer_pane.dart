@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../controllers/timer_controller.dart';
 import '../models/timer_preset.dart';
 import '../models/timer_snapshot.dart';
+import '../models/workout_stats.dart';
 import '../utils/duration_formatter.dart';
 import 'countdown_ring.dart';
 import 'duration_picker_dialog.dart';
@@ -12,9 +13,11 @@ class TimerPane extends StatelessWidget {
   const TimerPane({
     super.key,
     required this.controller,
+    this.onOpenMotivation,
   });
 
   final TimerController controller;
+  final VoidCallback? onOpenMotivation;
 
   Future<void> _editSessionInfo(BuildContext context) async {
     final result = await showDialog<({String title, String note})>(
@@ -114,11 +117,33 @@ class TimerPane extends StatelessWidget {
     }
   }
 
+  Future<void> _completeEarlyWithFeedback(BuildContext context) async {
+    final record = await controller.completeEarly();
+    if (record == null || !context.mounted) return;
+
+    final reward = controller.lastReward;
+    final xpText = reward != null ? ' · +${reward.earnedXp} XP' : '';
+    final badgeText =
+        reward != null && reward.newlyUnlockedBadges.isNotEmpty
+            ? ' · 解锁成就「${reward.newlyUnlockedBadges.first.title}」'
+            : '';
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '完成打卡“${record.title}” (${DurationFormatter.formatHumanDuration(record.actualDurationSeconds)})$xpText$badgeText',
+        ),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final canEditDuration = controller.isIdle || controller.isCompleted;
+    final summary = controller.computeWorkoutSummary();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -128,6 +153,13 @@ class TimerPane extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Compact daily check-in & streak banner
+              _DailyCheckinBanner(
+                summary: summary,
+                onTap: onOpenMotivation,
+              ),
+              const SizedBox(height: 12),
+
               // Task title & note card
               Card(
                 child: InkWell(
@@ -353,7 +385,7 @@ class TimerPane extends StatelessWidget {
                 ),
               ),
               icon: const Icon(Icons.play_arrow_rounded),
-              label: const Text('开始倒计时'),
+              label: const Text('开始运动'),
             ),
             OutlinedButton.icon(
               key: const Key('btn_custom_duration'),
@@ -391,7 +423,7 @@ class TimerPane extends StatelessWidget {
             FilledButton.tonalIcon(
               key: const Key('btn_finish_early'),
               onPressed: controller.canCompleteEarly
-                  ? controller.completeEarly
+                  ? () => _completeEarlyWithFeedback(context)
                   : null,
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
@@ -400,7 +432,7 @@ class TimerPane extends StatelessWidget {
                 ),
               ),
               icon: const Icon(Icons.check_rounded),
-              label: const Text('完成记录'),
+              label: const Text('完成打卡'),
             ),
             OutlinedButton.icon(
               key: const Key('btn_reset_timer'),
@@ -438,7 +470,7 @@ class TimerPane extends StatelessWidget {
             FilledButton.tonalIcon(
               key: const Key('btn_finish_early'),
               onPressed: controller.canCompleteEarly
-                  ? controller.completeEarly
+                  ? () => _completeEarlyWithFeedback(context)
                   : null,
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
@@ -447,7 +479,7 @@ class TimerPane extends StatelessWidget {
                 ),
               ),
               icon: const Icon(Icons.check_rounded),
-              label: const Text('完成记录'),
+              label: const Text('完成打卡'),
             ),
             OutlinedButton.icon(
               key: const Key('btn_reset_timer'),
@@ -480,7 +512,7 @@ class TimerPane extends StatelessWidget {
                 ),
               ),
               icon: const Icon(Icons.replay_rounded),
-              label: const Text('再来一次'),
+              label: const Text('再来一组'),
             ),
             OutlinedButton.icon(
               key: const Key('btn_reset_timer'),
@@ -497,6 +529,147 @@ class TimerPane extends StatelessWidget {
           ],
         );
     }
+  }
+}
+
+class _DailyCheckinBanner extends StatelessWidget {
+  const _DailyCheckinBanner({
+    required this.summary,
+    this.onTap,
+  });
+
+  final WorkoutSummary summary;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final todayMinutes = summary.todaySeconds ~/ 60;
+
+    return Card(
+      key: const Key('daily_checkin_banner'),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.deepOrange.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.local_fire_department_rounded,
+                                size: 15,
+                                color: Colors.deepOrange,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                summary.currentStreak > 0
+                                    ? '连胜 ${summary.currentStreak} 天'
+                                    : '今日待打卡',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: Colors.deepOrange,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colorScheme.primaryContainer.withValues(
+                              alpha: 0.7,
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'Lv.${summary.levelInfo.level} ${summary.levelInfo.title}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onPrimaryContainer,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '成就 ${summary.unlockedBadgeCount}/${summary.badges.length}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: summary.todayGoalProgress,
+                        minHeight: 7,
+                        color: summary.todayGoalMet
+                            ? colorScheme.secondary
+                            : colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    summary.todayGoalMet
+                        ? '今日已达标 ✓'
+                        : summary.todaySeconds > 0 && todayMinutes == 0
+                        ? '${summary.todaySeconds}秒/${summary.dailyGoalMinutes}分钟'
+                        : '$todayMinutes/${summary.dailyGoalMinutes}分钟',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: summary.todayGoalMet
+                          ? colorScheme.secondary
+                          : colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

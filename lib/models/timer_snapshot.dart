@@ -52,10 +52,10 @@ class TimerSnapshot {
   factory TimerSnapshot.fromJson(Map<String, dynamic> json) {
     return TimerSnapshot(
       state: TimerRunState.fromString(json['state'] as String?),
-      title: json['title'] as String? ?? '番茄专注',
+      title: json['title'] as String? ?? 'HIIT 燃脂',
       note: json['note'] as String? ?? '',
-      plannedSeconds: (json['plannedSeconds'] as num?)?.toInt() ?? 1500,
-      remainingMs: (json['remainingMs'] as num?)?.toInt() ?? 1500000,
+      plannedSeconds: (json['plannedSeconds'] as num?)?.toInt() ?? 900,
+      remainingMs: (json['remainingMs'] as num?)?.toInt() ?? 900000,
       targetEndEpochMs: (json['targetEndEpochMs'] as num?)?.toInt(),
       startedAtEpochMs: (json['startedAtEpochMs'] as num?)?.toInt(),
       selectedPresetId: json['selectedPresetId'] as String?,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/timer_snapshot.dart';
+import '../models/workout_stats.dart';
 import '../utils/duration_formatter.dart';
 
 class CountdownRing extends StatelessWidget {
@@ -35,12 +36,12 @@ class CountdownRing extends StatelessWidget {
     switch (state) {
       case TimerRunState.idle:
         ringColor = colorScheme.primary;
-        statusLabel = '准备就绪';
+        statusLabel = '准备运动';
         statusColor = colorScheme.primary;
         break;
       case TimerRunState.running:
         ringColor = colorScheme.primary;
-        statusLabel = '倒计时中';
+        statusLabel = '训练中';
         statusColor = colorScheme.primary;
         break;
       case TimerRunState.paused:
@@ -50,7 +51,7 @@ class CountdownRing extends StatelessWidget {
         break;
       case TimerRunState.completed:
         ringColor = colorScheme.secondary;
-        statusLabel = '计时结束';
+        statusLabel = '打卡完成';
         statusColor = colorScheme.secondary;
         break;
     }
@@ -88,7 +89,7 @@ class CountdownRing extends StatelessWidget {
                   ),
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -128,7 +129,7 @@ class CountdownRing extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           if (state == TimerRunState.running &&
-                              estimatedEndTime != null)
+                              estimatedEndTime != null) ...[
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -145,7 +146,18 @@ class CountdownRing extends StatelessWidget {
                                   ),
                                 ),
                               ],
-                            )
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              WorkoutCalculator.activePhaseTip(progress),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colorScheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ]
                           else if (state == TimerRunState.idle)
                             Text(
                               '点击圆环自定义时长',

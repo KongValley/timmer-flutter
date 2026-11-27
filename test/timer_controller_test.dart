@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timmer_flutter/controllers/timer_controller.dart';
 import 'package:timmer_flutter/models/timer_record.dart';
 import 'package:timmer_flutter/models/timer_snapshot.dart';
+import 'package:timmer_flutter/models/workout_stats.dart';
 import 'package:timmer_flutter/services/timer_feedback_service.dart';
 import 'package:timmer_flutter/services/timer_storage_service.dart';
 import 'package:timmer_flutter/utils/duration_formatter.dart';
@@ -51,11 +52,12 @@ void main() {
     controller.dispose();
   });
 
-  test('initializes with default 25-minute preset and idle state', () {
+  test('initializes with default 15-minute sport preset and idle state', () {
     expect(controller.state, TimerRunState.idle);
-    expect(controller.plannedSeconds, 1500);
-    expect(controller.displaySeconds, 1500);
-    expect(controller.title, '番茄专注');
+    expect(controller.plannedSeconds, 900);
+    expect(controller.displaySeconds, 900);
+    expect(controller.title, 'HIIT 燃脂');
+    expect(controller.dailyGoalMinutes, 20);
     expect(controller.presets.length, 6);
     expect(controller.records, isEmpty);
   });
@@ -353,5 +355,97 @@ void main() {
 
     reloaded.dispose();
     reloadedEmpty.dispose();
+  });
+
+  test('computes workout streaks, XP levels, daily goal, badges, and celebration rewards', () async {
+    // Seed workouts on 2026-11-25 and 2026-11-26 (before today 2026-11-27 18:00).
+    await controller.restoreRecord(
+      TimerRecord(
+        id: 'day1',
+        title: '晨跑',
+        plannedDurationSeconds: 1800,
+        actualDurationSeconds: 1800,
+        startedAt: DateTime(2026, 11, 25, 7, 0),
+        endedAt: DateTime(2026, 11, 25, 7, 30),
+        status: TimerRecordStatus.completed,
+      ),
+    );
+    await controller.restoreRecord(
+      TimerRecord(
+        id: 'day2',
+        title: '跳绳',
+        plannedDurationSeconds: 600,
+        actualDurationSeconds: 600,
+        startedAt: DateTime(2026, 11, 26, 19, 0),
+        endedAt: DateTime(2026, 11, 26, 19, 10),
+        status: TimerRecordStatus.completed,
+      ),
+    );
+
+    // Before today's workout, streak from yesterday is still 2 days.
+    var summary = controller.computeWorkoutSummary();
+    expect(summary.currentStreak, 2);
+    expect(summary.longestStreak, 2);
+    expect(summary.todayGoalMet, isFalse);
+    expect(
+      summary.badges.firstWhere((b) => b.id == WorkoutBadgeId.earlyBird).unlocked,
+      isTrue,
+    );
+    expect(
+      summary.badges.firstWhere((b) => b.id == WorkoutBadgeId.endurance30m).unlocked,
+      isTrue,
+    );
+    expect(
+      summary.badges.firstWhere((b) => b.id == WorkoutBadgeId.streak3).unlocked,
+      isFalse,
+    );
+
+    // Lower daily goal to 10 minutes and persist.
+    await controller.setDailyGoalMinutes(10);
+    expect(controller.dailyGoalMinutes, 10);
+
+    // Complete a 10-minute workout today -> extends streak to 3, reaches today's goal, unlocks streak3 & total60m? (40+10=50m -> streak3 unlocked!).
+    await controller.setCustomDuration(
+      const Duration(minutes: 10),
+      customTitle: '核心燃脂',
+    );
+    await controller.start();
+    currentTime = currentTime.add(const Duration(minutes: 10));
+    await controller.tick();
+
+    final reward = controller.lastReward;
+    expect(reward, isNotNull);
+    expect(reward!.earnedXp, 120); // 10 min * 10 + 20 completion bonus
+    expect(reward.goalJustReached, isTrue);
+    expect(reward.currentStreak, 3);
+    expect(
+      reward.newlyUnlockedBadges.any((b) => b.id == WorkoutBadgeId.streak3),
+      isTrue,
+    );
+
+    summary = controller.computeWorkoutSummary();
+    expect(summary.todayGoalMet, isTrue);
+    expect(summary.recent28Days, hasLength(28));
+    expect(summary.recent28Days.last.goalMet, isTrue);
+    expect(summary.levelInfo.totalXp, 320 + 120 + 120); // day1(320)+day2(120)+day3(120) = 560 XP -> Lv.3
+    expect(summary.levelInfo.level, 3);
+
+    // Quick rest starts 1-minute rest timer, then restores previous workout without polluting records or XP.
+    final recordCountBeforeRest = controller.records.length;
+    await controller.startQuickRest();
+    expect(controller.isRunning, isTrue);
+    expect(controller.isQuickRest, isTrue);
+    expect(controller.title, '组间休息');
+    expect(controller.plannedSeconds, 60);
+    expect(controller.canCompleteEarly, isFalse);
+
+    currentTime = currentTime.add(const Duration(seconds: 60));
+    await controller.tick();
+    expect(controller.isIdle, isTrue);
+    expect(controller.isQuickRest, isFalse);
+    expect(controller.title, '核心燃脂');
+    expect(controller.plannedSeconds, 600);
+    expect(controller.records, hasLength(recordCountBeforeRest));
+    expect(controller.restFinishedWorkoutTitle, '核心燃脂');
   });
 }

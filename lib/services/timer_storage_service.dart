@@ -15,6 +15,7 @@ class TimerStorageService {
   static const _snapshotKey = 'timmer_snapshot_v1';
   static const _soundEnabledKey = 'timmer_sound_enabled_v1';
   static const _themeModeKey = 'timmer_theme_mode_v1';
+  static const _dailyGoalMinutesKey = 'timmer_daily_goal_minutes_v1';
 
   final SharedPreferences _prefs;
 
@@ -100,5 +101,13 @@ class TimerStorageService {
 
   Future<void> saveThemeMode(ThemeMode mode) async {
     await _prefs.setString(_themeModeKey, mode.name);
+  }
+
+  int loadDailyGoalMinutes() {
+    return (_prefs.getInt(_dailyGoalMinutesKey) ?? 20).clamp(5, 240);
+  }
+
+  Future<void> saveDailyGoalMinutes(int minutes) async {
+    await _prefs.setInt(_dailyGoalMinutesKey, minutes.clamp(5, 240));
   }
 }

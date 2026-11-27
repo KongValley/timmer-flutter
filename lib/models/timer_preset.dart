@@ -56,12 +56,42 @@ class TimerPreset {
 
   static List<TimerPreset> defaultPresets() {
     return const [
-      TimerPreset(id: 'preset_1m', label: '快速提醒', durationSeconds: 60),
-      TimerPreset(id: 'preset_5m', label: '短暂休息', durationSeconds: 300),
-      TimerPreset(id: 'preset_15m', label: '小憩片刻', durationSeconds: 900),
-      TimerPreset(id: 'preset_25m', label: '番茄专注', durationSeconds: 1500),
-      TimerPreset(id: 'preset_45m', label: '深度工作', durationSeconds: 2700),
-      TimerPreset(id: 'preset_60m', label: '一小时', durationSeconds: 3600),
+      TimerPreset(
+        id: 'preset_plank_1m',
+        label: '平板支撑',
+        durationSeconds: 60,
+        note: '核心收紧，保持均匀呼吸',
+      ),
+      TimerPreset(
+        id: 'preset_stretch_5m',
+        label: '热身拉伸',
+        durationSeconds: 300,
+        note: '充分活动肩颈与髋膝关节',
+      ),
+      TimerPreset(
+        id: 'preset_rope_10m',
+        label: '跳绳燃脂',
+        durationSeconds: 600,
+        note: '保持轻盈落地与稳定节奏',
+      ),
+      TimerPreset(
+        id: 'preset_hiit_15m',
+        label: 'HIIT 燃脂',
+        durationSeconds: 900,
+        note: '高强度冲刺与间歇恢复交替',
+      ),
+      TimerPreset(
+        id: 'preset_run_30m',
+        label: '有氧慢跑',
+        durationSeconds: 1800,
+        note: '保持舒适配速，享受多巴胺',
+      ),
+      TimerPreset(
+        id: 'preset_strength_45m',
+        label: '力量训练',
+        durationSeconds: 2700,
+        note: '注重动作质量，组间适度休息',
+      ),
     ];
   }
 
