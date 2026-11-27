@@ -1,0 +1,357 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timmer_flutter/controllers/timer_controller.dart';
+import 'package:timmer_flutter/models/timer_record.dart';
+import 'package:timmer_flutter/models/timer_snapshot.dart';
+import 'package:timmer_flutter/services/timer_feedback_service.dart';
+import 'package:timmer_flutter/services/timer_storage_service.dart';
+import 'package:timmer_flutter/utils/duration_formatter.dart';
+
+class FakeFeedbackService implements TimerFeedbackService {
+  int playAlertCount = 0;
+  int stopAlertCount = 0;
+  int tapCount = 0;
+
+  @override
+  Future<void> playCompletionAlert() async {
+    playAlertCount++;
+  }
+
+  @override
+  Future<void> stopCompletionAlert() async {
+    stopAlertCount++;
+  }
+
+  @override
+  Future<void> triggerTapFeedback() async {
+    tapCount++;
+  }
+}
+
+void main() {
+  late DateTime currentTime;
+  late FakeFeedbackService feedback;
+  late TimerStorageService storage;
+  late TimerController controller;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    currentTime = DateTime(2026, 11, 27, 18, 0, 0);
+    feedback = FakeFeedbackService();
+    storage = await TimerStorageService.create();
+    controller = TimerController(
+      storage: storage,
+      feedbackService: feedback,
+      clock: () => currentTime,
+    );
+    await controller.initialize();
+  });
+
+  tearDown(() {
+    controller.dispose();
+  });
+
+  test('initializes with default 25-minute preset and idle state', () {
+    expect(controller.state, TimerRunState.idle);
+    expect(controller.plannedSeconds, 1500);
+    expect(controller.displaySeconds, 1500);
+    expect(controller.title, '番茄专注');
+    expect(controller.presets.length, 6);
+    expect(controller.records, isEmpty);
+  });
+
+  test('countdown ticks accurately and logs completed record', () async {
+    await controller.setCustomDuration(
+      const Duration(seconds: 10),
+      customTitle: '泡茶',
+    );
+    expect(controller.displaySeconds, 10);
+
+    await controller.start();
+    expect(controller.isRunning, isTrue);
+
+    // After 400ms, remaining is 9600ms -> ceiling keeps display at 10s.
+    currentTime = currentTime.add(const Duration(milliseconds: 400));
+    await controller.tick();
+    expect(controller.displaySeconds, 10);
+
+    // After 1000ms total, remaining is 9000ms -> display becomes 9s.
+    currentTime = currentTime.add(const Duration(milliseconds: 600));
+    await controller.tick();
+    expect(controller.displaySeconds, 9);
+
+    // Advance past target end.
+    currentTime = currentTime.add(const Duration(seconds: 9));
+    await controller.tick();
+
+    expect(controller.state, TimerRunState.completed);
+    expect(controller.displaySeconds, 0);
+    expect(controller.hasUnacknowledgedCompletion, isTrue);
+    expect(feedback.playAlertCount, 1);
+
+    expect(controller.records, hasLength(1));
+    final record = controller.records.first;
+    expect(record.title, '泡茶');
+    expect(record.plannedDurationSeconds, 10);
+    expect(record.actualDurationSeconds, 10);
+    expect(record.status, TimerRecordStatus.completed);
+  });
+
+  test('pause and resume keep remaining duration unaffected by pause gap', () async {
+    await controller.setCustomDuration(const Duration(seconds: 30));
+    await controller.start();
+
+    currentTime = currentTime.add(const Duration(seconds: 10));
+    await controller.pause();
+    expect(controller.isPaused, isTrue);
+    expect(controller.displaySeconds, 20);
+
+    // Simulate 5 minutes passing while paused.
+    currentTime = currentTime.add(const Duration(minutes: 5));
+    await controller.resume();
+    expect(controller.isRunning, isTrue);
+    expect(controller.displaySeconds, 20);
+
+    currentTime = currentTime.add(const Duration(seconds: 20));
+    await controller.tick();
+    expect(controller.isCompleted, isTrue);
+    expect(controller.records.single.actualDurationSeconds, 30);
+  });
+
+  test('addDuration extends running timer and completeEarly records elapsed time', () async {
+    await controller.setCustomDuration(
+      const Duration(seconds: 60),
+      customTitle: '演讲彩排',
+      customNote: '第一轮',
+    );
+    await controller.start();
+
+    currentTime = currentTime.add(const Duration(seconds: 25));
+    await controller.tick();
+    expect(controller.displaySeconds, 35);
+
+    await controller.addDuration(const Duration(minutes: 1));
+    expect(controller.plannedSeconds, 120);
+    expect(controller.displaySeconds, 95);
+
+    final record = await controller.completeEarly();
+    expect(record, isNotNull);
+    expect(record!.status, TimerRecordStatus.earlyCompleted);
+    expect(record.plannedDurationSeconds, 120);
+    expect(record.actualDurationSeconds, 25);
+    expect(record.note, '第一轮');
+    expect(controller.isIdle, isTrue);
+    expect(controller.displaySeconds, 120);
+  });
+
+  test('restores running timer across app restart and detects offline completion', () async {
+    await controller.setCustomDuration(
+      const Duration(seconds: 60),
+      customTitle: '离线任务',
+    );
+    await controller.start();
+
+    // Case 1: Reopen 20 seconds later -> still 40 seconds remaining.
+    currentTime = currentTime.add(const Duration(seconds: 20));
+    final storage1 = await TimerStorageService.create();
+    final restored1 = TimerController(
+      storage: storage1,
+      feedbackService: feedback,
+      clock: () => currentTime,
+    );
+    await restored1.initialize();
+
+    expect(restored1.isRunning, isTrue);
+    expect(restored1.displaySeconds, 40);
+    restored1.dispose();
+
+    // Case 2: Reopen 50 seconds after that -> expired while closed.
+    currentTime = currentTime.add(const Duration(seconds: 50));
+    final storage2 = await TimerStorageService.create();
+    final restored2 = TimerController(
+      storage: storage2,
+      feedbackService: feedback,
+      clock: () => currentTime,
+    );
+    await restored2.initialize();
+
+    expect(restored2.isCompleted, isTrue);
+    expect(restored2.records, hasLength(1));
+    expect(restored2.records.first.title, '离线任务');
+    expect(restored2.records.first.status, TimerRecordStatus.completed);
+    restored2.dispose();
+  });
+
+  test('sound setting disables completion alert', () async {
+    await controller.setSoundEnabled(false);
+    await controller.setCustomDuration(const Duration(seconds: 5));
+    await controller.start();
+
+    currentTime = currentTime.add(const Duration(seconds: 5));
+    await controller.tick();
+
+    expect(controller.isCompleted, isTrue);
+    expect(feedback.playAlertCount, 0);
+  });
+
+  test('filters, stats, note updates, deletion, and presets persist properly', () async {
+    // Seed a completed record today and an early record 10 days ago.
+    final recent = TimerRecord(
+      id: 'rec_1',
+      title: '英语听力',
+      plannedDurationSeconds: 1200,
+      actualDurationSeconds: 1200,
+      startedAt: DateTime(2026, 11, 27, 9, 0),
+      endedAt: DateTime(2026, 11, 27, 9, 20),
+      status: TimerRecordStatus.completed,
+      note: '精听训练',
+    );
+    final old = TimerRecord(
+      id: 'rec_2',
+      title: '代码复盘',
+      plannedDurationSeconds: 1800,
+      actualDurationSeconds: 900,
+      startedAt: DateTime(2026, 11, 10, 14, 0),
+      endedAt: DateTime(2026, 11, 10, 14, 15),
+      status: TimerRecordStatus.earlyCompleted,
+    );
+    await controller.restoreRecord(old);
+    await controller.restoreRecord(recent);
+
+    final stats = controller.computeStats();
+    expect(stats.todayCount, 1);
+    expect(stats.todaySeconds, 1200);
+    expect(stats.totalCount, 2);
+    expect(stats.totalSeconds, 2100);
+    expect(stats.completedCount, 1);
+    expect(stats.completionRatePercent, 50);
+
+    expect(
+      controller.filteredRecords(dateFilter: RecordDateFilter.today),
+      hasLength(1),
+    );
+    expect(
+      controller.filteredRecords(
+        statusFilter: RecordStatusFilter.earlyCompleted,
+      ),
+      hasLength(1),
+    );
+    expect(controller.filteredRecords(query: '精听'), hasLength(1));
+
+    await controller.updateRecordNote('rec_2', '重构模块');
+    expect(
+      controller.records.firstWhere((r) => r.id == 'rec_2').note,
+      '重构模块',
+    );
+
+    await controller.addPreset(
+      label: '冥想',
+      duration: const Duration(minutes: 12),
+    );
+    expect(controller.presets.any((p) => p.label == '冥想'), isTrue);
+
+    final customPreset = controller.presets.firstWhere((p) => p.label == '冥想');
+    await controller.deletePreset(customPreset.id);
+    expect(controller.presets.any((p) => p.label == '冥想'), isFalse);
+
+    await controller.applyRecordToTimer(recent);
+    expect(controller.title, '英语听力');
+    expect(controller.plannedSeconds, 1200);
+
+    await controller.deleteRecord('rec_1');
+    expect(controller.records, hasLength(1));
+    await controller.clearRecords();
+    expect(controller.records, isEmpty);
+  });
+
+  test('concurrent completeEarly and duplicate restoreRecord do not duplicate entries', () async {
+    await controller.setCustomDuration(const Duration(seconds: 60));
+    await controller.start();
+    currentTime = currentTime.add(const Duration(seconds: 10));
+    await controller.tick();
+
+    final results = await Future.wait([
+      controller.completeEarly(),
+      controller.completeEarly(),
+    ]);
+
+    expect(results.whereType<TimerRecord>(), hasLength(1));
+    expect(controller.records, hasLength(1));
+
+    final rec = controller.records.single;
+    await controller.restoreRecord(rec);
+    expect(controller.records, hasLength(1));
+  });
+
+  test('DurationFormatter handles calendar days cleanly across boundaries', () {
+    final text = DurationFormatter.formatDateTimeRange(
+      DateTime(2026, 3, 8, 10, 0),
+      DateTime(2026, 3, 8, 10, 25),
+      now: DateTime(2026, 3, 9, 9, 0),
+    );
+    expect(text, '昨天 10:00 - 10:25');
+  });
+
+  test('presets support editing, notes, reordering, deleting all, and restoring defaults', () async {
+    final created = await controller.addPreset(
+      label: '英语晨读',
+      duration: const Duration(minutes: 20),
+      note: '背诵课文',
+      selectAfterAdd: true,
+    );
+    expect(controller.selectedPresetId, created.id);
+    expect(controller.title, '英语晨读');
+    expect(controller.note, '背诵课文');
+    expect(controller.plannedSeconds, 1200);
+
+    // Edit the selected preset while idle -> syncs timer metadata & duration.
+    await controller.updatePreset(
+      created.id,
+      label: '英语精读',
+      duration: const Duration(minutes: 30),
+      note: '长难句分析',
+    );
+    expect(controller.title, '英语精读');
+    expect(controller.note, '长难句分析');
+    expect(controller.plannedSeconds, 1800);
+
+    // Reorder last preset to top and then forward to index 2.
+    final lastIndex = controller.presets.length - 1;
+    await controller.reorderPresets(lastIndex, 0);
+    expect(controller.presets.first.id, created.id);
+    await controller.reorderPresets(0, 2);
+    expect(controller.presets[2].id, created.id);
+    await controller.reorderPresets(2, 0);
+    expect(controller.presets.first.id, created.id);
+
+    final storage2 = await TimerStorageService.create();
+    final reloaded = TimerController(
+      storage: storage2,
+      feedbackService: feedback,
+      clock: () => currentTime,
+    );
+    await reloaded.initialize();
+    expect(reloaded.presets.first.label, '英语精读');
+    expect(reloaded.presets.first.note, '长难句分析');
+
+    // Deleting all presets keeps empty list across reload instead of silently resurrecting defaults.
+    for (final preset in [...reloaded.presets]) {
+      await reloaded.deletePreset(preset.id);
+    }
+    expect(reloaded.presets, isEmpty);
+
+    final reloadedEmpty = TimerController(
+      storage: await TimerStorageService.create(),
+      feedbackService: feedback,
+      clock: () => currentTime,
+    );
+    await reloadedEmpty.initialize();
+    expect(reloadedEmpty.presets, isEmpty);
+
+    await reloadedEmpty.resetPresetsToDefault();
+    expect(reloadedEmpty.presets, hasLength(6));
+
+    reloaded.dispose();
+    reloadedEmpty.dispose();
+  });
+}

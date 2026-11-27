@@ -1,0 +1,339 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../controllers/timer_controller.dart';
+import '../utils/duration_formatter.dart';
+import '../widgets/records_pane.dart';
+import '../widgets/timer_pane.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({
+    super.key,
+    required this.controller,
+  });
+
+  final TimerController controller;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _mobileTabIndex = 0;
+  bool _completionDialogOpen = false;
+  String? _lastShownRecordId;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkCompletionDialog();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    _checkCompletionDialog();
+  }
+
+  void _checkCompletionDialog() {
+    final controller = widget.controller;
+    final record = controller.lastCompletedRecord;
+    if (!controller.hasUnacknowledgedCompletion ||
+        record == null ||
+        _completionDialogOpen ||
+        _lastShownRecordId == record.id) {
+      return;
+    }
+
+    _lastShownRecordId = record.id;
+    _completionDialogOpen = true;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => AlertDialog(
+        icon: Icon(
+          Icons.notifications_active_rounded,
+          size: 40,
+          color: Theme.of(dialogContext).colorScheme.secondary,
+        ),
+        title: const Text('倒计时结束'),
+        content: Text(
+          '“${record.title}”已完成，用时 ${DurationFormatter.formatHumanDuration(record.actualDurationSeconds)}，记录已自动保存。',
+          textAlign: TextAlign.center,
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          OutlinedButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              controller.acknowledgeCompletion();
+            },
+            child: const Text('知道了'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              controller.restartFromCompletion();
+            },
+            icon: const Icon(Icons.replay_rounded),
+            label: const Text('再来一次'),
+          ),
+        ],
+      ),
+    ).whenComplete(() {
+      _completionDialogOpen = false;
+      if (mounted && widget.controller.hasUnacknowledgedCompletion) {
+        widget.controller.acknowledgeCompletion();
+      }
+    });
+  }
+
+  bool _isTypingInTextField() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return false;
+    return focusContext.widget is EditableText ||
+        focusContext.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_isTypingInTextField()) return KeyEventResult.ignored;
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+
+    if (event.logicalKey == LogicalKeyboardKey.space) {
+      widget.controller.toggleStartPause();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyR) {
+      widget.controller.reset();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  IconData _themeIcon(ThemeMode mode) {
+    return switch (mode) {
+      ThemeMode.system => Icons.brightness_auto_rounded,
+      ThemeMode.light => Icons.light_mode_rounded,
+      ThemeMode.dark => Icons.dark_mode_rounded,
+    };
+  }
+
+  String _themeTooltip(ThemeMode mode) {
+    return switch (mode) {
+      ThemeMode.system => '主题：跟随系统（点击切换）',
+      ThemeMode.light => '主题：浅色模式（点击切换）',
+      ThemeMode.dark => '主题：深色模式（点击切换）',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDesktopPlatform =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.linux);
+
+    return AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) {
+        final controller = widget.controller;
+
+        return FocusScope(
+          autofocus: isDesktopPlatform,
+          onKeyEvent: _handleKeyEvent,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 900;
+
+              return Scaffold(
+                appBar: AppBar(
+                  title: Row(
+                    children: [
+                      Icon(
+                        Icons.hourglass_bottom_rounded,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        '定时器',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      if (!isWide &&
+                          _mobileTabIndex == 1 &&
+                          (controller.isRunning || controller.isPaused)) ...[
+                        const SizedBox(width: 12),
+                        _MiniRunningPill(
+                          displaySeconds: controller.displaySeconds,
+                          isPaused: controller.isPaused,
+                          onTap: () => setState(() => _mobileTabIndex = 0),
+                        ),
+                      ],
+                    ],
+                  ),
+                  actions: [
+                    if (isDesktopPlatform)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 4),
+                        child: Tooltip(
+                          message: '快捷键：空格 开始/暂停 · R 重置',
+                          child: Icon(Icons.keyboard_alt_outlined, size: 20),
+                        ),
+                      ),
+                    IconButton(
+                      key: const Key('btn_toggle_sound'),
+                      tooltip: controller.soundEnabled ? '提示音：开启' : '提示音：静音',
+                      onPressed: () =>
+                          controller.setSoundEnabled(!controller.soundEnabled),
+                      icon: Icon(
+                        controller.soundEnabled
+                            ? Icons.volume_up_rounded
+                            : Icons.volume_off_rounded,
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('btn_toggle_theme'),
+                      tooltip: _themeTooltip(controller.themeMode),
+                      onPressed: controller.cycleThemeMode,
+                      icon: Icon(_themeIcon(controller.themeMode)),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                ),
+                body: isWide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: TimerPane(controller: controller),
+                          ),
+                          VerticalDivider(
+                            width: 1,
+                            thickness: 1,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.outlineVariant.withValues(alpha: 0.4),
+                          ),
+                          Expanded(
+                            flex: 6,
+                            child: RecordsPane(controller: controller),
+                          ),
+                        ],
+                      )
+                    : IndexedStack(
+                        index: _mobileTabIndex,
+                        children: [
+                          TimerPane(controller: controller),
+                          RecordsPane(
+                            controller: controller,
+                            onRecordApplied: () =>
+                                setState(() => _mobileTabIndex = 0),
+                          ),
+                        ],
+                      ),
+                bottomNavigationBar: isWide
+                    ? null
+                    : NavigationBar(
+                        selectedIndex: _mobileTabIndex,
+                        onDestinationSelected: (index) =>
+                            setState(() => _mobileTabIndex = index),
+                        destinations: [
+                          NavigationDestination(
+                            icon: const Icon(Icons.timer_outlined),
+                            selectedIcon: const Icon(Icons.timer_rounded),
+                            label: '倒计时',
+                          ),
+                          NavigationDestination(
+                            icon: Badge(
+                              isLabelVisible: controller.records.isNotEmpty,
+                              label: Text('${controller.records.length}'),
+                              child: const Icon(Icons.history_outlined),
+                            ),
+                            selectedIcon: Badge(
+                              isLabelVisible: controller.records.isNotEmpty,
+                              label: Text('${controller.records.length}'),
+                              child: const Icon(Icons.history_rounded),
+                            ),
+                            label: '记录',
+                          ),
+                        ],
+                      ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _MiniRunningPill extends StatelessWidget {
+  const _MiniRunningPill({
+    required this.displaySeconds,
+    required this.isPaused,
+    required this.onTap,
+  });
+
+  final int displaySeconds;
+  final bool isPaused;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isPaused ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 14,
+              color: colorScheme.onPrimaryContainer,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              DurationFormatter.formatCountdown(displaySeconds),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: colorScheme.onPrimaryContainer,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
