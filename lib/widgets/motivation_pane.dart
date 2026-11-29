@@ -25,8 +25,26 @@ class _MotivationPaneState extends State<MotivationPane> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final summary = widget.controller.computeWorkoutSummary();
     final level = summary.levelInfo;
+
+    final heatmapRestBg = isDark
+        ? const Color(0xFF1D293D)
+        : const Color(0xFFEEF2F8);
+    final heatmapRestText = colorScheme.onSurfaceVariant;
+    final heatmapActiveBg = isDark
+        ? const Color(0xFF1D4ED8)
+        : const Color(0xFF93C5FD);
+    final heatmapActiveText = isDark
+        ? const Color(0xFFE0ECFF)
+        : const Color(0xFF0E347E);
+    final heatmapGoalBg = isDark
+        ? colorScheme.secondary
+        : colorScheme.primary;
+    final heatmapGoalText = isDark
+        ? colorScheme.onSecondary
+        : colorScheme.onPrimary;
 
     final quotes = WorkoutCalculator.dailyQuotes;
     final quoteIndex =
@@ -63,7 +81,7 @@ class _MotivationPaneState extends State<MotivationPane> {
                         child: Text(
                           'Lv.${level.level} · ${level.title}',
                           style: theme.textTheme.labelLarge?.copyWith(
-                            color: Colors.white,
+                            color: colorScheme.onPrimary,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -206,7 +224,7 @@ class _MotivationPaneState extends State<MotivationPane> {
                       Expanded(
                         child: _StreakStatItem(
                           icon: Icons.local_fire_department_rounded,
-                          color: Colors.deepOrange,
+                          color: colorScheme.primary,
                           value: '${summary.currentStreak} 天',
                           label: '当前连胜',
                         ),
@@ -214,7 +232,7 @@ class _MotivationPaneState extends State<MotivationPane> {
                       Expanded(
                         child: _StreakStatItem(
                           icon: Icons.workspace_premium_rounded,
-                          color: Colors.amber.shade700,
+                          color: colorScheme.secondary,
                           value: '${summary.longestStreak} 天',
                           label: '历史最长',
                         ),
@@ -222,7 +240,9 @@ class _MotivationPaneState extends State<MotivationPane> {
                       Expanded(
                         child: _StreakStatItem(
                           icon: Icons.calendar_month_rounded,
-                          color: colorScheme.secondary,
+                          color: isDark
+                              ? const Color(0xFF7DD3FC)
+                              : const Color(0xFF0EA5E9),
                           value: '${summary.totalCheckedDays} 天',
                           label: '累计打卡',
                         ),
@@ -280,15 +300,15 @@ class _MotivationPaneState extends State<MotivationPane> {
                         runSpacing: 4,
                         children: [
                           _HeatmapLegendDot(
-                            color: colorScheme.surfaceContainerHighest,
+                            color: heatmapRestBg,
                             label: '休息',
                           ),
                           _HeatmapLegendDot(
-                            color: colorScheme.primary.withValues(alpha: 0.55),
+                            color: heatmapActiveBg,
                             label: '已练',
                           ),
                           _HeatmapLegendDot(
-                            color: colorScheme.secondary,
+                            color: heatmapGoalBg,
                             label: '达标',
                           ),
                         ],
@@ -314,15 +334,14 @@ class _MotivationPaneState extends State<MotivationPane> {
                       final Color textColor;
 
                       if (day.goalMet) {
-                        tileColor = colorScheme.secondary;
-                        textColor = Colors.white;
+                        tileColor = heatmapGoalBg;
+                        textColor = heatmapGoalText;
                       } else if (day.hasWorkout) {
-                        tileColor = colorScheme.primary.withValues(alpha: 0.72);
-                        textColor = Colors.white;
+                        tileColor = heatmapActiveBg;
+                        textColor = heatmapActiveText;
                       } else {
-                        tileColor = colorScheme.surfaceContainerHighest
-                            .withValues(alpha: 0.7);
-                        textColor = colorScheme.onSurfaceVariant;
+                        tileColor = heatmapRestBg;
+                        textColor = heatmapRestText;
                       }
 
                       final tip = day.hasWorkout
@@ -497,10 +516,11 @@ class _BadgeCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final unlocked = badge.unlocked;
+    final badgeColor = badge.adaptiveColor(theme.brightness);
 
     return Card(
       color: unlocked
-          ? badge.color.withValues(alpha: 0.07)
+          ? badgeColor.withValues(alpha: 0.08)
           : null,
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -511,13 +531,13 @@ class _BadgeCard extends StatelessWidget {
               height: 44,
               decoration: BoxDecoration(
                 color: unlocked
-                    ? badge.color.withValues(alpha: 0.18)
+                    ? badgeColor.withValues(alpha: 0.16)
                     : colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(
                 badge.icon,
-                color: unlocked ? badge.color : colorScheme.onSurfaceVariant,
+                color: unlocked ? badgeColor : colorScheme.onSurfaceVariant,
                 size: 24,
               ),
             ),
@@ -545,7 +565,7 @@ class _BadgeCard extends StatelessWidget {
                         ),
                         decoration: BoxDecoration(
                           color: unlocked
-                              ? badge.color.withValues(alpha: 0.16)
+                              ? badgeColor.withValues(alpha: 0.15)
                               : colorScheme.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(6),
                         ),
@@ -555,7 +575,7 @@ class _BadgeCard extends StatelessWidget {
                               : '${badge.currentProgress}/${badge.targetProgress}${badge.unitLabel}',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: unlocked
-                                ? badge.color
+                                ? badgeColor
                                 : colorScheme.onSurfaceVariant,
                             fontWeight: FontWeight.w700,
                           ),
@@ -579,7 +599,7 @@ class _BadgeCard extends StatelessWidget {
                       child: LinearProgressIndicator(
                         value: badge.progressRatio,
                         minHeight: 5,
-                        color: badge.color,
+                        color: badgeColor,
                       ),
                     ),
                   ],

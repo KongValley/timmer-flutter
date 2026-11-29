@@ -40,6 +40,13 @@ class WorkoutBadge {
   double get progressRatio => targetProgress <= 0
       ? 1.0
       : (currentProgress / targetProgress).clamp(0.0, 1.0);
+
+  Color adaptiveColor(Brightness brightness) {
+    if (brightness == Brightness.dark) {
+      return Color.lerp(color, Colors.white, 0.35) ?? color;
+    }
+    return color;
+  }
 }
 
 @immutable
@@ -292,7 +299,7 @@ class WorkoutCalculator {
         title: '初次流汗',
         description: '完成第 1 次运动计时打卡',
         icon: Icons.directions_run_rounded,
-        color: const Color(0xFFF97316),
+        color: const Color(0xFF2563EB),
         unlocked: records.isNotEmpty,
         currentProgress: records.isNotEmpty ? 1 : 0,
         targetProgress: 1,
@@ -303,7 +310,7 @@ class WorkoutCalculator {
         title: '三日连胜',
         description: '连续 3 天保持运动打卡',
         icon: Icons.local_fire_department_rounded,
-        color: const Color(0xFFEF4444),
+        color: const Color(0xFF1D4ED8),
         unlocked: bestStreakEver >= 3,
         currentProgress: bestStreakEver.clamp(0, 3),
         targetProgress: 3,
@@ -314,7 +321,7 @@ class WorkoutCalculator {
         title: '自律一周',
         description: '连续 7 天完成运动打卡',
         icon: Icons.whatshot_rounded,
-        color: const Color(0xFFF59E0B),
+        color: const Color(0xFF0284C7),
         unlocked: bestStreakEver >= 7,
         currentProgress: bestStreakEver.clamp(0, 7),
         targetProgress: 7,
@@ -325,7 +332,7 @@ class WorkoutCalculator {
         title: '一小时达人',
         description: '累计运动时长达到 60 分钟',
         icon: Icons.bolt_rounded,
-        color: const Color(0xFF10B981),
+        color: const Color(0xFF0EA5E9),
         unlocked: totalMinutes >= 60,
         currentProgress: totalMinutes.clamp(0, 60),
         targetProgress: 60,
@@ -336,7 +343,7 @@ class WorkoutCalculator {
         title: '燃脂先锋',
         description: '累计运动时长达到 300 分钟',
         icon: Icons.fitness_center_rounded,
-        color: const Color(0xFF06B6D4),
+        color: const Color(0xFF0891B2),
         unlocked: totalMinutes >= 300,
         currentProgress: totalMinutes.clamp(0, 300),
         targetProgress: 300,
@@ -347,7 +354,7 @@ class WorkoutCalculator {
         title: '耐力挑战',
         description: '单次完整完成 30 分钟以上运动',
         icon: Icons.timer_rounded,
-        color: const Color(0xFF8B5CF6),
+        color: const Color(0xFF3B82F6),
         unlocked: maxCompletedSingleSeconds >= 1800,
         currentProgress: (maxCompletedSingleSeconds ~/ 60).clamp(0, 30),
         targetProgress: 30,
@@ -358,7 +365,7 @@ class WorkoutCalculator {
         title: '晨练唤醒',
         description: '在早上 5:00～9:00 完成运动打卡',
         icon: Icons.wb_sunny_rounded,
-        color: const Color(0xFFEAB308),
+        color: const Color(0xFF0369A1),
         unlocked: hasEarlyBird,
         currentProgress: hasEarlyBird ? 1 : 0,
         targetProgress: 1,
@@ -369,7 +376,7 @@ class WorkoutCalculator {
         title: '十全十美',
         description: '累计完整完成 10 次运动倒计时',
         icon: Icons.emoji_events_rounded,
-        color: const Color(0xFFEC4899),
+        color: const Color(0xFF4361EE),
         unlocked: completedCount >= 10,
         currentProgress: completedCount.clamp(0, 10),
         targetProgress: 10,

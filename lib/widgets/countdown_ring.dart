@@ -45,9 +45,9 @@ class CountdownRing extends StatelessWidget {
         statusColor = colorScheme.primary;
         break;
       case TimerRunState.paused:
-        ringColor = Colors.amber.shade700;
+        ringColor = colorScheme.tertiary;
         statusLabel = '已暂停';
-        statusColor = Colors.amber.shade700;
+        statusColor = colorScheme.tertiary;
         break;
       case TimerRunState.completed:
         ringColor = colorScheme.secondary;

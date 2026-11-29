@@ -4,6 +4,7 @@ import 'controllers/timer_controller.dart';
 import 'screens/home_screen.dart';
 import 'services/timer_storage_service.dart';
 import 'theme/app_theme.dart';
+import 'utils/app_snack_bar.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -13,7 +14,7 @@ Future<void> main() async {
   runApp(TimmerApp(controller: controller));
 }
 
-class TimmerApp extends StatelessWidget {
+class TimmerApp extends StatefulWidget {
   const TimmerApp({
     super.key,
     required this.controller,
@@ -22,19 +23,36 @@ class TimmerApp extends StatelessWidget {
   final TimerController controller;
 
   @override
+  State<TimmerApp> createState() => _TimmerAppState();
+}
+
+class _TimmerAppState extends State<TimmerApp> {
+  final AppSnackBarController _snackBarController = AppSnackBarController();
+
+  @override
+  void dispose() {
+    _snackBarController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, _) {
-        return MaterialApp(
-          title: '运动打卡计时',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: controller.themeMode,
-          home: HomeScreen(controller: controller),
-        );
-      },
+    return AppSnackBarScope(
+      controller: _snackBarController,
+      child: AnimatedBuilder(
+        animation: widget.controller,
+        builder: (context, _) {
+          return MaterialApp(
+            scaffoldMessengerKey: _snackBarController.messengerKey,
+            title: '运动打卡计时',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
+            themeMode: widget.controller.themeMode,
+            home: HomeScreen(controller: widget.controller),
+          );
+        },
+      ),
     );
   }
 }

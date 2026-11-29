@@ -6,6 +6,7 @@ import 'package:timmer_flutter/controllers/timer_controller.dart';
 import 'package:timmer_flutter/main.dart';
 import 'package:timmer_flutter/services/timer_feedback_service.dart';
 import 'package:timmer_flutter/services/timer_storage_service.dart';
+import 'package:timmer_flutter/theme/app_theme.dart';
 
 class _SilentFeedbackService implements TimerFeedbackService {
   @override
@@ -291,4 +292,242 @@ void main() {
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('applies blue-and-white palette in light theme and cycles theme mode', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final controller = await buildController();
+    addTearDown(controller.dispose);
+    await controller.cycleThemeMode();
+    expect(controller.themeMode, ThemeMode.light);
+
+    await tester.pumpWidget(TimmerApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    final scaffoldContext = tester.element(find.byType(Scaffold));
+    final theme = Theme.of(scaffoldContext);
+    expect(theme.brightness, Brightness.light);
+    expect(theme.colorScheme.primary, AppTheme.light().colorScheme.primary);
+    expect(theme.colorScheme.primary, const Color(0xFF1D63EB));
+    expect(theme.cardTheme.color, Colors.white);
+    expect(theme.scaffoldBackgroundColor, const Color(0xFFF4F8FF));
+
+    // Toggle theme mode from light -> dark and verify dark blue palette renders cleanly.
+    await tester.tap(find.byKey(const Key('btn_toggle_theme')));
+    await tester.pumpAndSettle();
+    expect(controller.themeMode, ThemeMode.dark);
+
+    final darkTheme = Theme.of(tester.element(find.byType(Scaffold)));
+    expect(darkTheme.brightness, Brightness.dark);
+    expect(darkTheme.colorScheme.primary, AppTheme.dark().colorScheme.primary);
+  });
+
+  testWidgets(
+    'all modal dialogs dismiss on desktop Escape and Android back without side effects',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var fakeNow = DateTime(2026, 11, 29, 15, 0, 0);
+      final controller = await buildController(clock: () => fakeNow);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      Future<void> expectDismissesViaEscAndBack(
+        Future<void> Function() openDialog,
+        String dialogTitle,
+      ) async {
+        await openDialog();
+        expect(find.text(dialogTitle), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.text(dialogTitle), findsNothing);
+
+        await openDialog();
+        expect(find.text(dialogTitle), findsOneWidget);
+        expect(await tester.binding.handlePopRoute(), isTrue);
+        await tester.pumpAndSettle();
+        expect(find.text(dialogTitle), findsNothing);
+      }
+
+      // 1. Session info dialog (with focused TextField inside)
+      await expectDismissesViaEscAndBack(() async {
+        await tester.tap(find.text('HIIT 燃脂'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog).last,
+            matching: find.byType(TextField),
+          ).first,
+        );
+        await tester.pump();
+      }, '编辑计时信息');
+
+      // 2. Duration picker dialog
+      await expectDismissesViaEscAndBack(() async {
+        await tester.tap(find.byKey(const Key('btn_custom_duration')));
+        await tester.pumpAndSettle();
+      }, '设置倒计时时长');
+
+      // 3. Nested PresetManagerDialog + restore-defaults confirm dialog
+      await tester.tap(find.byKey(const Key('btn_manage_presets')));
+      await tester.pumpAndSettle();
+      expect(find.text('管理快捷预设'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_manager_restore_defaults')));
+      await tester.pumpAndSettle();
+      expect(find.text('恢复默认预设'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('恢复默认预设'), findsNothing);
+      expect(find.text('管理快捷预设'), findsOneWidget);
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('管理快捷预设'), findsNothing);
+
+      // 4. Celebration dialog (closes via Esc and Back and clears completion state)
+      await controller.setCustomDuration(
+        const Duration(seconds: 2),
+        customTitle: 'Esc测试训练',
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> completeShortWorkout() async {
+        await tester.tap(find.byKey(const Key('btn_start_timer')));
+        await tester.pump();
+        fakeNow = fakeNow.add(const Duration(seconds: 2, milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pumpAndSettle();
+      }
+
+      await completeShortWorkout();
+      expect(find.text('运动打卡成功！'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('运动打卡成功！'), findsNothing);
+      expect(controller.hasUnacknowledgedCompletion, isFalse);
+
+      await tester.tap(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+
+      await completeShortWorkout();
+      expect(find.text('运动打卡成功！'), findsOneWidget);
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('运动打卡成功！'), findsNothing);
+      expect(controller.hasUnacknowledgedCompletion, isFalse);
+
+      // 5. Records dialogs: Edit note, Clear all confirm, and Reset running confirm
+      await expectDismissesViaEscAndBack(() async {
+        await tester.tap(find.byTooltip('编辑备注').first);
+        await tester.pumpAndSettle();
+      }, '备注 · Esc测试训练');
+
+      await expectDismissesViaEscAndBack(() async {
+        await tester.tap(find.text('清空'));
+        await tester.pumpAndSettle();
+      }, '清空全部记录');
+      expect(controller.records, hasLength(2));
+
+      await tester.tap(find.byKey(const Key('btn_restart_timer')));
+      await tester.pump();
+      await expectDismissesViaEscAndBack(() async {
+        await tester.tap(find.byTooltip('再计一次').first);
+        await tester.pumpAndSettle();
+      }, '重置当前计时？');
+      expect(controller.isRunning, isTrue);
+
+      await tester.tap(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'active SnackBar dismisses on desktop Escape and Android back without popping app',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var fakeNow = DateTime(2026, 11, 29, 15, 30, 0);
+      final controller = await buildController(clock: () => fakeNow);
+      addTearDown(controller.dispose);
+
+      await controller.setCustomDuration(
+        const Duration(seconds: 2),
+        customTitle: '提示条测试',
+      );
+      await controller.start();
+      fakeNow = fakeNow.add(const Duration(seconds: 2, milliseconds: 100));
+      await controller.tick();
+      await controller.acknowledgeCompletion();
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      // Trigger delete-record SnackBar and dismiss with Escape.
+      await tester.tap(find.byTooltip('删除记录'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('已删除记录“提示条测试”'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+
+      // Undo deletion via controller or trigger preset-saved SnackBar and dismiss with Android back.
+      await tester.tap(find.byKey(const Key('btn_save_as_preset')));
+      await tester.pumpAndSettle();
+      final presetFields = find.descendant(
+        of: find.byType(AlertDialog).last,
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(presetFields.first, '快捷测试');
+      await tester.tap(find.text('保存预设'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+
+      // Android Back intercepts and dismisses SnackBar instead of exiting app.
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('运动打卡计时'), findsOneWidget);
+
+      // Once SnackBar is gone, Back passes through cleanly as normal app exit.
+      expect(await tester.binding.handlePopRoute(), isFalse);
+
+      // Even when a TextField holds focus, Escape dismisses an active SnackBar.
+      await tester.tap(find.byKey(const Key('btn_start_timer')));
+      await tester.pump();
+      fakeNow = fakeNow.add(const Duration(seconds: 2, milliseconds: 100));
+      await controller.tick();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('知道了'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('再计一次').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextField, '搜索计时名称或备注...'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    },
+  );
 }

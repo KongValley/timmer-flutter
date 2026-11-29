@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../controllers/timer_controller.dart';
 import '../models/workout_stats.dart';
+import '../utils/app_snack_bar.dart';
 import '../utils/duration_formatter.dart';
 import '../widgets/motivation_pane.dart';
 import '../widgets/records_pane.dart';
@@ -65,9 +66,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
+      AppSnackBar.show(
+        context,
         SnackBar(
           content: Text('组间休息结束，已恢复“$restTitle”，随时开始下一组！'),
           duration: const Duration(seconds: 4),
@@ -147,6 +147,16 @@ class _HomeScreenState extends State<HomeScreen> {
       return KeyEventResult.ignored;
     }
 
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      final snackBarController = AppSnackBarScope.read(context);
+      if (snackBarController?.hasActive ?? false) {
+        Tooltip.dismissAllToolTips();
+        snackBarController!.dismissCurrent();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
     if (event.logicalKey == LogicalKeyboardKey.space) {
       widget.controller.toggleStartPause();
       return KeyEventResult.handled;
@@ -187,11 +197,20 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, _) {
         final controller = widget.controller;
         final summary = controller.computeWorkoutSummary();
+        final snackBarController = AppSnackBarScope.maybeOf(context);
+        final hasActiveSnackBar = snackBarController?.hasActive ?? false;
 
-        return FocusScope(
-          autofocus: isDesktopPlatform,
-          onKeyEvent: _handleKeyEvent,
-          child: LayoutBuilder(
+        return PopScope(
+          canPop: !hasActiveSnackBar,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) {
+              snackBarController?.dismissCurrent();
+            }
+          },
+          child: FocusScope(
+            autofocus: true,
+            onKeyEvent: _handleKeyEvent,
+            child: LayoutBuilder(
             builder: (context, constraints) {
               final isWide = constraints.maxWidth >= 900;
 
@@ -253,93 +272,101 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(width: 4),
                   ],
                 ),
-                body: isWide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 5,
-                            child: TimerPane(
+                body: Actions(
+                  actions: <Type, Action<Intent>>{
+                    DismissIntent: _DismissSnackBarAction(snackBarController),
+                  },
+                  child: isWide
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: 5,
+                              child: TimerPane(
+                                controller: controller,
+                                onOpenMotivation: () =>
+                                    setState(() => _desktopRightTabIndex = 1),
+                              ),
+                            ),
+                            VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.outlineVariant.withValues(alpha: 0.4),
+                            ),
+                            Expanded(
+                              flex: 6,
+                              child: Column(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      20,
+                                      12,
+                                      20,
+                                      4,
+                                    ),
+                                    child: SegmentedButton<int>(
+                                      selected: {_desktopRightTabIndex},
+                                      onSelectionChanged: (values) {
+                                        setState(
+                                          () => _desktopRightTabIndex =
+                                              values.first,
+                                        );
+                                      },
+                                      segments: [
+                                        ButtonSegment<int>(
+                                          value: 0,
+                                          icon: const Icon(
+                                            Icons.history_rounded,
+                                          ),
+                                          label: Text(
+                                            '运动记录 (${controller.records.length})',
+                                          ),
+                                        ),
+                                        ButtonSegment<int>(
+                                          value: 1,
+                                          icon: const Icon(
+                                            Icons.local_fire_department_rounded,
+                                          ),
+                                          label: Text(
+                                            '打卡成就 (${summary.unlockedBadgeCount}/${summary.badges.length})',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: IndexedStack(
+                                      index: _desktopRightTabIndex,
+                                      children: [
+                                        RecordsPane(controller: controller),
+                                        MotivationPane(controller: controller),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : IndexedStack(
+                          index: _mobileTabIndex,
+                          children: [
+                            TimerPane(
                               controller: controller,
                               onOpenMotivation: () =>
-                                  setState(() => _desktopRightTabIndex = 1),
+                                  setState(() => _mobileTabIndex = 1),
                             ),
-                          ),
-                          VerticalDivider(
-                            width: 1,
-                            thickness: 1,
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.outlineVariant.withValues(alpha: 0.4),
-                          ),
-                          Expanded(
-                            flex: 6,
-                            child: Column(
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    20,
-                                    12,
-                                    20,
-                                    4,
-                                  ),
-                                  child: SegmentedButton<int>(
-                                    selected: {_desktopRightTabIndex},
-                                    onSelectionChanged: (values) {
-                                      setState(
-                                        () => _desktopRightTabIndex = values.first,
-                                      );
-                                    },
-                                    segments: [
-                                      ButtonSegment<int>(
-                                        value: 0,
-                                        icon: const Icon(Icons.history_rounded),
-                                        label: Text(
-                                          '运动记录 (${controller.records.length})',
-                                        ),
-                                      ),
-                                      ButtonSegment<int>(
-                                        value: 1,
-                                        icon: const Icon(
-                                          Icons.local_fire_department_rounded,
-                                        ),
-                                        label: Text(
-                                          '打卡成就 (${summary.unlockedBadgeCount}/${summary.badges.length})',
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Expanded(
-                                  child: IndexedStack(
-                                    index: _desktopRightTabIndex,
-                                    children: [
-                                      RecordsPane(controller: controller),
-                                      MotivationPane(controller: controller),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                            MotivationPane(controller: controller),
+                            RecordsPane(
+                              controller: controller,
+                              onRecordApplied: () =>
+                                  setState(() => _mobileTabIndex = 0),
                             ),
-                          ),
-                        ],
-                      )
-                    : IndexedStack(
-                        index: _mobileTabIndex,
-                        children: [
-                          TimerPane(
-                            controller: controller,
-                            onOpenMotivation: () =>
-                                setState(() => _mobileTabIndex = 1),
-                          ),
-                          MotivationPane(controller: controller),
-                          RecordsPane(
-                            controller: controller,
-                            onRecordApplied: () =>
-                                setState(() => _mobileTabIndex = 0),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
+                ),
                 bottomNavigationBar: isWide
                     ? null
                     : NavigationBar(
@@ -387,9 +414,28 @@ class _HomeScreenState extends State<HomeScreen> {
               );
             },
           ),
-        );
+        ),
+      );
       },
     );
+  }
+}
+
+class _DismissSnackBarAction extends DismissAction {
+  _DismissSnackBarAction(this.snackBarController);
+
+  final AppSnackBarController? snackBarController;
+
+  @override
+  bool isEnabled(DismissIntent intent) {
+    return snackBarController?.hasActive ?? false;
+  }
+
+  @override
+  Object? invoke(DismissIntent intent) {
+    Tooltip.dismissAllToolTips();
+    snackBarController?.dismissCurrent();
+    return null;
   }
 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../controllers/timer_controller.dart';
 import '../models/timer_record.dart';
+import '../utils/app_snack_bar.dart';
 import '../utils/duration_formatter.dart';
 
 class RecordsPane extends StatefulWidget {
@@ -75,9 +76,8 @@ class _RecordsPaneState extends State<RecordsPane> {
   Future<void> _deleteWithUndo(TimerRecord record) async {
     await widget.controller.deleteRecord(record.id);
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
+    AppSnackBar.show(
+      context,
       SnackBar(
         content: Text('已删除记录“${record.title}”'),
         action: SnackBarAction(
@@ -115,7 +115,8 @@ class _RecordsPaneState extends State<RecordsPane> {
     await widget.controller.applyRecordToTimer(record);
     widget.onRecordApplied?.call();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    AppSnackBar.show(
+      context,
       SnackBar(
         content: Text(
           '已加载“${record.title}” (${DurationFormatter.formatHumanDuration(record.plannedDurationSeconds)})',
@@ -227,7 +228,9 @@ class _RecordsPaneState extends State<RecordsPane> {
                         value: '${stats.completionRatePercent}%',
                         subtitle: '${stats.completedCount}/${stats.totalCount} 完成',
                         icon: Icons.verified_outlined,
-                        accent: Colors.teal,
+                        accent: theme.brightness == Brightness.dark
+                            ? const Color(0xFF38BDF8)
+                            : const Color(0xFF0891B2),
                       ),
                     ),
                   ],
@@ -405,8 +408,8 @@ class _RecordCard extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final isCompleted = record.status == TimerRecordStatus.completed;
     final statusColor = isCompleted
-        ? colorScheme.secondary
-        : Colors.amber.shade700;
+        ? colorScheme.primary
+        : colorScheme.tertiary;
 
     final durationText = isCompleted
         ? DurationFormatter.formatHumanDuration(record.actualDurationSeconds)

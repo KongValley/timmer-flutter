@@ -39,11 +39,12 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
 
     final rng = math.Random(42);
     const palette = [
-      Color(0xFFF97316),
-      Color(0xFF10B981),
-      Color(0xFFF59E0B),
+      Color(0xFF1D63EB),
       Color(0xFF3B82F6),
-      Color(0xFFEC4899),
+      Color(0xFF0EA5E9),
+      Color(0xFF60A5FA),
+      Color(0xFF93C5FD),
+      Color(0xFF38BDF8),
     ];
     _pieces = List.generate(26, (index) {
       final angle = -math.pi + (rng.nextDouble() * math.pi);
@@ -72,9 +73,9 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      contentPadding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+      contentPadding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
+        constraints: const BoxConstraints(maxWidth: 360),
         child: Stack(
           clipBehavior: Clip.none,
           alignment: Alignment.topCenter,
@@ -115,7 +116,7 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
                           ? Icons.emoji_events_rounded
                           : Icons.local_fire_department_rounded,
                       size: 32,
-                      color: Colors.white,
+                      color: colorScheme.onPrimary,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -148,7 +149,7 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
                       _RewardBadgeChip(
                         icon: Icons.local_fire_department_rounded,
                         label: '连胜 ${reward.currentStreak} 天',
-                        color: Colors.deepOrange,
+                        color: colorScheme.secondary,
                       ),
                     ],
                   ),
@@ -157,8 +158,8 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: colorScheme.secondaryContainer.withValues(
-                        alpha: 0.45,
+                      color: colorScheme.primaryContainer.withValues(
+                        alpha: 0.5,
                       ),
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -174,71 +175,111 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
                   if (reward.newlyUnlockedBadges.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     ...reward.newlyUnlockedBadges.map(
-                      (badge) => Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: badge.color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: badge.color.withValues(alpha: 0.45),
+                      (badge) {
+                        final badgeColor = badge.adaptiveColor(theme.brightness);
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
                           ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(badge.icon, color: badge.color, size: 22),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '新解锁成就 · ${badge.title}',
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: badge.color,
-                                    ),
-                                  ),
-                                  Text(
-                                    badge.description,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: badgeColor.withValues(alpha: 0.45),
                             ),
-                          ],
-                        ),
-                      ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(badge.icon, color: badgeColor, size: 22),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '新解锁成就 · ${badge.title}',
+                                      style: theme.textTheme.labelLarge?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: badgeColor,
+                                      ),
+                                    ),
+                                    Text(
+                                      badge.description,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ],
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: widget.onQuickRest,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 12,
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.self_improvement_rounded,
+                            size: 18,
+                          ),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('休息 1 分钟'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: widget.onRestart,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 12,
+                            ),
+                          ),
+                          icon: const Icon(Icons.replay_rounded, size: 18),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('再来一组'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: widget.onAcknowledge,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        side: BorderSide(color: colorScheme.outlineVariant),
+                        foregroundColor: colorScheme.onSurfaceVariant,
+                      ),
+                      child: const Text('知道了'),
+                    ),
+                  ),
                 ],
               ),
             ),
           ],
         ),
       ),
-      actionsAlignment: MainAxisAlignment.center,
-      actions: [
-        OutlinedButton(
-          onPressed: widget.onAcknowledge,
-          child: const Text('知道了'),
-        ),
-        FilledButton.tonalIcon(
-          onPressed: widget.onQuickRest,
-          icon: const Icon(Icons.self_improvement_rounded, size: 18),
-          label: const Text('休息 1 分钟'),
-        ),
-        FilledButton.icon(
-          onPressed: widget.onRestart,
-          icon: const Icon(Icons.replay_rounded, size: 18),
-          label: const Text('再来一组'),
-        ),
-      ],
     );
   }
 }

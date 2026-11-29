@@ -4,6 +4,7 @@ import '../controllers/timer_controller.dart';
 import '../models/timer_preset.dart';
 import '../models/timer_snapshot.dart';
 import '../models/workout_stats.dart';
+import '../utils/app_snack_bar.dart';
 import '../utils/duration_formatter.dart';
 import 'countdown_ring.dart';
 import 'duration_picker_dialog.dart';
@@ -86,7 +87,8 @@ class TimerPane extends StatelessWidget {
         selectAfterAdd: true,
       );
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      AppSnackBar.show(
+        context,
         SnackBar(
           content: Text('已保存预设“${result.label}”'),
           duration: const Duration(seconds: 2),
@@ -128,7 +130,8 @@ class TimerPane extends StatelessWidget {
             ? ' · 解锁成就「${reward.newlyUnlockedBadges.first.title}」'
             : '';
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    AppSnackBar.show(
+      context,
       SnackBar(
         content: Text(
           '完成打卡“${record.title}” (${DurationFormatter.formatHumanDuration(record.actualDurationSeconds)})$xpText$badgeText',
@@ -572,16 +575,16 @@ class _DailyCheckinBanner extends StatelessWidget {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.deepOrange.withValues(alpha: 0.14),
+                            color: colorScheme.primary.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.local_fire_department_rounded,
                                 size: 15,
-                                color: Colors.deepOrange,
+                                color: colorScheme.primary,
                               ),
                               const SizedBox(width: 3),
                               Text(
@@ -589,7 +592,7 @@ class _DailyCheckinBanner extends StatelessWidget {
                                     ? '连胜 ${summary.currentStreak} 天'
                                     : '今日待打卡',
                                 style: theme.textTheme.labelMedium?.copyWith(
-                                  color: Colors.deepOrange,
+                                  color: colorScheme.primary,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
