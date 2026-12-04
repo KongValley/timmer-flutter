@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'shuttle_step.dart';
+
 enum TimerRunState {
   idle,
   running,
@@ -25,6 +27,12 @@ class TimerSnapshot {
     this.targetEndEpochMs,
     this.startedAtEpochMs,
     this.selectedPresetId,
+    this.shuttleSteps = const [],
+    this.shuttleLoopCount = 0,
+    this.currentStepIndex = 0,
+    this.currentRound = 1,
+    this.completedStepsCount = 0,
+    this.accumulatedElapsedMs = 0,
   });
 
   final TimerRunState state;
@@ -35,6 +43,14 @@ class TimerSnapshot {
   final int? targetEndEpochMs;
   final int? startedAtEpochMs;
   final String? selectedPresetId;
+  final List<ShuttleStep> shuttleSteps;
+  final int shuttleLoopCount;
+  final int currentStepIndex;
+  final int currentRound;
+  final int completedStepsCount;
+  final int accumulatedElapsedMs;
+
+  bool get isShuttle => shuttleSteps.length >= 2;
 
   Map<String, dynamic> toJson() {
     return {
@@ -46,10 +62,26 @@ class TimerSnapshot {
       'targetEndEpochMs': targetEndEpochMs,
       'startedAtEpochMs': startedAtEpochMs,
       'selectedPresetId': selectedPresetId,
+      if (isShuttle) ...{
+        'shuttleSteps': shuttleSteps.map((s) => s.toJson()).toList(),
+        'shuttleLoopCount': shuttleLoopCount,
+        'currentStepIndex': currentStepIndex,
+        'currentRound': currentRound,
+        'completedStepsCount': completedStepsCount,
+        'accumulatedElapsedMs': accumulatedElapsedMs,
+      },
     };
   }
 
   factory TimerSnapshot.fromJson(Map<String, dynamic> json) {
+    final rawSteps = json['shuttleSteps'] as List<dynamic>?;
+    final steps = rawSteps == null
+        ? const <ShuttleStep>[]
+        : rawSteps
+              .whereType<Map<String, dynamic>>()
+              .map(ShuttleStep.fromJson)
+              .toList();
+
     return TimerSnapshot(
       state: TimerRunState.fromString(json['state'] as String?),
       title: json['title'] as String? ?? 'HIIT 燃脂',
@@ -59,6 +91,27 @@ class TimerSnapshot {
       targetEndEpochMs: (json['targetEndEpochMs'] as num?)?.toInt(),
       startedAtEpochMs: (json['startedAtEpochMs'] as num?)?.toInt(),
       selectedPresetId: json['selectedPresetId'] as String?,
+      shuttleSteps: steps.length >= 2 ? List.unmodifiable(steps) : const [],
+      shuttleLoopCount: ((json['shuttleLoopCount'] as num?)?.toInt() ?? 0).clamp(
+        0,
+        999,
+      ),
+      currentStepIndex: ((json['currentStepIndex'] as num?)?.toInt() ?? 0)
+          .clamp(0, steps.isEmpty ? 0 : steps.length - 1),
+      currentRound: ((json['currentRound'] as num?)?.toInt() ?? 1).clamp(
+        1,
+        1000000,
+      ),
+      completedStepsCount:
+          ((json['completedStepsCount'] as num?)?.toInt() ?? 0).clamp(
+            0,
+            10000000,
+          ),
+      accumulatedElapsedMs:
+          ((json['accumulatedElapsedMs'] as num?)?.toInt() ?? 0).clamp(
+            0,
+            1000000000,
+          ),
     );
   }
 }

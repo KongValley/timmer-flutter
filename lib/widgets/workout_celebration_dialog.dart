@@ -25,8 +25,11 @@ class WorkoutCelebrationDialog extends StatefulWidget {
 }
 
 class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _confettiController;
+  late final AnimationController _entranceController;
+  late final Animation<double> _scaleAnimation;
+  late final Animation<double> _fadeAnimation;
   late final List<_ConfettiPiece> _pieces;
 
   @override
@@ -36,6 +39,20 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     )..forward();
+    _entranceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    )..forward();
+    _scaleAnimation = Tween<double>(begin: 0.88, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _entranceController,
+        curve: Curves.easeOutBack,
+      ),
+    );
+    _fadeAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: Curves.easeOutCubic,
+    );
 
     final rng = math.Random(42);
     const palette = [
@@ -61,6 +78,7 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
   @override
   void dispose() {
     _confettiController.dispose();
+    _entranceController.dispose();
     super.dispose();
   }
 
@@ -71,7 +89,11 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
     final reward = widget.reward;
     final record = reward.record;
 
-    return AlertDialog(
+    return FadeTransition(
+      opacity: _fadeAnimation,
+      child: ScaleTransition(
+        scale: _scaleAnimation,
+        child: AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       contentPadding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
       content: ConstrainedBox(
@@ -278,6 +300,8 @@ class _WorkoutCelebrationDialogState extends State<WorkoutCelebrationDialog>
               ),
             ),
           ],
+        ),
+      ),
         ),
       ),
     );

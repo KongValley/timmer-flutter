@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../controllers/timer_controller.dart';
 import '../models/workout_stats.dart';
 import '../utils/duration_formatter.dart';
+import 'motion_widgets.dart';
 
 class MotivationPane extends StatefulWidget {
   const MotivationPane({
@@ -97,12 +98,9 @@ class _MotivationPaneState extends State<MotivationPane> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: level.progress,
-                      minHeight: 8,
-                    ),
+                  AnimatedProgressBar(
+                    value: level.progress,
+                    minHeight: 8,
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -123,10 +121,31 @@ class _MotivationPaneState extends State<MotivationPane> {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          quotes[quoteIndex],
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 240),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, anim) {
+                            return FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0, 0.14),
+                                  end: Offset.zero,
+                                ).animate(anim),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: Align(
+                            key: ValueKey(quoteIndex),
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              quotes[quoteIndex],
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -208,15 +227,12 @@ class _MotivationPaneState extends State<MotivationPane> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: summary.todayGoalProgress,
-                      minHeight: 10,
-                      color: summary.todayGoalMet
-                          ? colorScheme.secondary
-                          : colorScheme.primary,
-                    ),
+                  AnimatedProgressBar(
+                    value: summary.todayGoalProgress,
+                    minHeight: 10,
+                    color: summary.todayGoalMet
+                        ? colorScheme.secondary
+                        : colorScheme.primary,
                   ),
                   const SizedBox(height: 14),
                   Row(
@@ -350,7 +366,9 @@ class _MotivationPaneState extends State<MotivationPane> {
 
                       return Tooltip(
                         message: tip,
-                        child: Container(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
                           decoration: BoxDecoration(
                             color: tileColor,
                             borderRadius: BorderRadius.circular(8),
@@ -526,7 +544,9 @@ class _BadgeCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            Container(
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
               width: 44,
               height: 44,
               decoration: BoxDecoration(
@@ -594,13 +614,10 @@ class _BadgeCard extends StatelessWidget {
                   ),
                   if (!unlocked) ...[
                     const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: LinearProgressIndicator(
-                        value: badge.progressRatio,
-                        minHeight: 5,
-                        color: badgeColor,
-                      ),
+                    AnimatedProgressBar(
+                      value: badge.progressRatio,
+                      minHeight: 5,
+                      color: badgeColor,
                     ),
                   ],
                 ],

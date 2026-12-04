@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/shuttle_step.dart';
 import '../models/timer_preset.dart';
 import '../models/timer_record.dart';
 import '../models/timer_snapshot.dart';
@@ -73,7 +74,23 @@ class TimerController extends ChangeNotifier {
     String note,
     int plannedSeconds,
     String? selectedPresetId,
+    List<ShuttleStep> shuttleSteps,
+    int shuttleLoopCount,
   })? _preRestWorkout;
+
+  List<ShuttleStep> _shuttleSteps = const [];
+  int _shuttleLoopCount = 0;
+  int _currentStepIndex = 0;
+  int _currentRound = 1;
+  int _completedStepsCount = 0;
+  int _accumulatedElapsedMs = 0;
+
+  List<ShuttleStep> _lastShuttleSteps = ShuttleStep.defaultSteps();
+  int _lastShuttleLoopCount = 0;
+  String? _lastSinglePresetId = 'preset_hiit_15m';
+  String _lastSingleTitle = 'HIIT 燃脂';
+  String _lastSingleNote = '高强度冲刺与间歇恢复交替';
+  int _lastSingleSeconds = 900;
 
   int _dataRevision = 0;
   int _cachedSummaryRevision = -1;
@@ -103,6 +120,45 @@ class TimerController extends ChangeNotifier {
   bool get isQuickRest => _isQuickRest;
   String? get restFinishedWorkoutTitle => _restFinishedWorkoutTitle;
 
+  bool get isShuttleMode => _shuttleSteps.length >= 2;
+  List<ShuttleStep> get shuttleSteps => List.unmodifiable(_shuttleSteps);
+  int get shuttleLoopCount => _shuttleLoopCount;
+  int get currentStepIndex => _currentStepIndex;
+  int get currentRound => _currentRound;
+  int get completedStepsCount => _completedStepsCount;
+  int get shuttleCycleSeconds => _shuttleSteps.fold<int>(
+    0,
+    (sum, step) => sum + step.durationSeconds,
+  );
+  ShuttleStep? get currentShuttleStep => isShuttleMode
+      ? _shuttleSteps[_currentStepIndex.clamp(0, _shuttleSteps.length - 1)]
+      : null;
+  ShuttleStep? get nextShuttleStep {
+    if (!isShuttleMode) return null;
+    if (_shuttleLoopCount > 0 &&
+        _currentRound >= _shuttleLoopCount &&
+        _currentStepIndex >= _shuttleSteps.length - 1) {
+      return null;
+    }
+    return _shuttleSteps[(_currentStepIndex + 1) % _shuttleSteps.length];
+  }
+
+  String get activeDisplayTitle {
+    if (isShuttleMode && (isRunning || isPaused)) {
+      return currentShuttleStep?.title ?? _title;
+    }
+    return _title;
+  }
+
+  int get totalShuttleElapsedSeconds {
+    if (!isShuttleMode) return elapsedSeconds;
+    final currentStepElapsedMs = (_plannedSeconds * 1000) - _remainingMs;
+    final safeCurrentMs = currentStepElapsedMs < 0
+        ? 0
+        : currentStepElapsedMs.clamp(0, _plannedSeconds * 1000);
+    return ((_accumulatedElapsedMs + safeCurrentMs) / 1000).floor();
+  }
+
   bool get isIdle => _state == TimerRunState.idle;
   bool get isRunning => _state == TimerRunState.running;
   bool get isPaused => _state == TimerRunState.paused;
@@ -120,7 +176,9 @@ class TimerController extends ChangeNotifier {
   }
 
   bool get canCompleteEarly =>
-      (isRunning || isPaused) && !_isQuickRest && elapsedSeconds >= 1;
+      (isRunning || isPaused) &&
+      !_isQuickRest &&
+      (isShuttleMode ? totalShuttleElapsedSeconds >= 1 : elapsedSeconds >= 1);
 
   double get progress {
     if (_plannedSeconds <= 0) return 0.0;
@@ -156,6 +214,31 @@ class TimerController extends ChangeNotifier {
   Future<void> _restoreSnapshot(TimerSnapshot snapshot) async {
     _title = snapshot.title;
     _note = snapshot.note;
+    _shuttleSteps = snapshot.isShuttle
+        ? List.unmodifiable(snapshot.shuttleSteps)
+        : const [];
+    _shuttleLoopCount = snapshot.isShuttle ? snapshot.shuttleLoopCount : 0;
+    _currentStepIndex = snapshot.isShuttle
+        ? snapshot.currentStepIndex.clamp(0, _shuttleSteps.length - 1)
+        : 0;
+    _currentRound = snapshot.isShuttle ? snapshot.currentRound : 1;
+    _completedStepsCount = snapshot.isShuttle
+        ? snapshot.completedStepsCount
+        : 0;
+    _accumulatedElapsedMs = snapshot.isShuttle
+        ? snapshot.accumulatedElapsedMs
+        : 0;
+
+    if (isShuttleMode) {
+      _lastShuttleSteps = _shuttleSteps;
+      _lastShuttleLoopCount = _shuttleLoopCount;
+    } else {
+      _lastSinglePresetId = snapshot.selectedPresetId;
+      _lastSingleTitle = snapshot.title;
+      _lastSingleNote = snapshot.note;
+      _lastSingleSeconds = snapshot.plannedSeconds.clamp(1, maxDurationSeconds);
+    }
+
     _plannedSeconds = snapshot.plannedSeconds.clamp(1, maxDurationSeconds);
     _selectedPresetId = snapshot.selectedPresetId;
     _startedAt = snapshot.startedAtEpochMs != null
@@ -188,7 +271,14 @@ class TimerController extends ChangeNotifier {
           final target = DateTime.fromMillisecondsSinceEpoch(endEpoch);
           final diffMs = target.difference(_now()).inMilliseconds;
           if (diffMs <= 0) {
-            await _completeTimer(completedAt: target, playAlert: false);
+            if (isShuttleMode) {
+              await _advanceShuttleOrComplete(
+                stepEndedAt: target,
+                playAlert: false,
+              );
+            } else {
+              await _completeTimer(completedAt: target, playAlert: false);
+            }
           } else {
             _state = TimerRunState.running;
             _targetEnd = target;
@@ -220,7 +310,32 @@ class TimerController extends ChangeNotifier {
     _selectedPresetId = preset.id;
     _title = preset.label;
     _note = preset.note;
-    _plannedSeconds = preset.durationSeconds.clamp(1, maxDurationSeconds);
+    if (preset.isShuttle) {
+      _shuttleSteps = List.unmodifiable(preset.shuttleSteps);
+      _shuttleLoopCount = preset.shuttleLoopCount.clamp(0, 999);
+      _currentStepIndex = 0;
+      _currentRound = 1;
+      _completedStepsCount = 0;
+      _accumulatedElapsedMs = 0;
+      _lastShuttleSteps = _shuttleSteps;
+      _lastShuttleLoopCount = _shuttleLoopCount;
+      _plannedSeconds = _shuttleSteps.first.durationSeconds.clamp(
+        1,
+        maxDurationSeconds,
+      );
+    } else {
+      _shuttleSteps = const [];
+      _shuttleLoopCount = 0;
+      _currentStepIndex = 0;
+      _currentRound = 1;
+      _completedStepsCount = 0;
+      _accumulatedElapsedMs = 0;
+      _plannedSeconds = preset.durationSeconds.clamp(1, maxDurationSeconds);
+      _lastSinglePresetId = preset.id;
+      _lastSingleTitle = preset.label;
+      _lastSingleNote = preset.note;
+      _lastSingleSeconds = _plannedSeconds;
+    }
     _remainingMs = _plannedSeconds * 1000;
     _state = TimerRunState.idle;
     _targetEnd = null;
@@ -242,6 +357,12 @@ class TimerController extends ChangeNotifier {
       return;
     }
     final seconds = duration.inSeconds.clamp(1, maxDurationSeconds);
+    _shuttleSteps = const [];
+    _shuttleLoopCount = 0;
+    _currentStepIndex = 0;
+    _currentRound = 1;
+    _completedStepsCount = 0;
+    _accumulatedElapsedMs = 0;
     _selectedPresetId = null;
     if (customTitle != null && customTitle.trim().isNotEmpty) {
       _title = customTitle.trim();
@@ -250,6 +371,10 @@ class TimerController extends ChangeNotifier {
       _note = customNote.trim();
     }
     _plannedSeconds = seconds;
+    _lastSinglePresetId = null;
+    _lastSingleTitle = _title;
+    _lastSingleNote = _note;
+    _lastSingleSeconds = _plannedSeconds;
     _remainingMs = seconds * 1000;
     _state = TimerRunState.idle;
     _targetEnd = null;
@@ -258,6 +383,133 @@ class TimerController extends ChangeNotifier {
     _safeNotifyListeners();
 
     await _feedback.stopCompletionAlert();
+    await _persistSnapshot();
+  }
+
+  /// Configures the timer into alternating shuttle loop mode with [steps].
+  Future<void> setShuttleConfig({
+    required List<ShuttleStep> steps,
+    int loopCount = 0,
+    String? customTitle,
+    String? customNote,
+  }) async {
+    if (isRunning || isPaused || steps.length < 2) {
+      return;
+    }
+    if (!isShuttleMode) {
+      _rememberSingleState();
+    }
+    final sanitized = _sanitizeShuttleSteps(steps);
+
+    _shuttleSteps = List.unmodifiable(sanitized);
+    _shuttleLoopCount = loopCount.clamp(0, 999);
+    _resetShuttleProgress();
+    _lastShuttleSteps = _shuttleSteps;
+    _lastShuttleLoopCount = _shuttleLoopCount;
+
+    _selectedPresetId = null;
+    _title = (customTitle != null && customTitle.trim().isNotEmpty)
+        ? customTitle.trim()
+        : ShuttleStep.buildTitle(_shuttleSteps);
+    _note = customNote != null
+        ? customNote.trim()
+        : (_shuttleLoopCount == 0
+              ? '往返无限循环'
+              : '往返循环 $_shuttleLoopCount 轮');
+    _plannedSeconds = _shuttleSteps.first.durationSeconds;
+    _remainingMs = _plannedSeconds * 1000;
+    _state = TimerRunState.idle;
+    _targetEnd = null;
+    _startedAt = null;
+    _hasUnacknowledgedCompletion = false;
+    _safeNotifyListeners();
+
+    await _feedback.stopCompletionAlert();
+    await _feedback.triggerTapFeedback();
+    await _persistSnapshot();
+  }
+
+  /// Switches from single countdown into shuttle loop mode using last or default steps.
+  Future<void> switchToShuttleMode() async {
+    if (isRunning || isPaused || isShuttleMode) return;
+    _rememberSingleState();
+    final steps = _lastShuttleSteps.length >= 2
+        ? _lastShuttleSteps
+        : ShuttleStep.defaultSteps();
+    await setShuttleConfig(
+      steps: steps,
+      loopCount: _lastShuttleLoopCount,
+    );
+  }
+
+  /// Switches back from shuttle loop mode to single countdown mode.
+  Future<void> switchToSingleMode() async {
+    if (isRunning || isPaused || !isShuttleMode) return;
+    _lastShuttleSteps = _shuttleSteps;
+    _lastShuttleLoopCount = _shuttleLoopCount;
+
+    _shuttleSteps = const [];
+    _shuttleLoopCount = 0;
+    _currentStepIndex = 0;
+    _currentRound = 1;
+    _completedStepsCount = 0;
+    _accumulatedElapsedMs = 0;
+
+    _selectedPresetId = _lastSinglePresetId;
+    _title = _lastSingleTitle;
+    _note = _lastSingleNote;
+    _plannedSeconds = _lastSingleSeconds.clamp(1, maxDurationSeconds);
+    _remainingMs = _plannedSeconds * 1000;
+    _state = TimerRunState.idle;
+    _targetEnd = null;
+    _startedAt = null;
+    _hasUnacknowledgedCompletion = false;
+    _safeNotifyListeners();
+
+    await _feedback.stopCompletionAlert();
+    await _feedback.triggerTapFeedback();
+    await _persistSnapshot();
+  }
+
+  void _rememberSingleState() {
+    _lastSinglePresetId = _selectedPresetId;
+    _lastSingleTitle = _title;
+    _lastSingleNote = _note;
+    _lastSingleSeconds = _plannedSeconds;
+  }
+
+  /// Advances immediately to the next shuttle phase while accumulating elapsed time.
+  Future<void> skipToNextShuttleStep() async {
+    if (!isShuttleMode || (!isRunning && !isPaused)) return;
+    _syncRemainingFromClock();
+    final stepElapsedMs = ((_plannedSeconds * 1000) - _remainingMs).clamp(
+      0,
+      _plannedSeconds * 1000,
+    );
+    _accumulatedElapsedMs += stepElapsedMs;
+    _completedStepsCount++;
+
+    final isFinalFiniteStep =
+        _shuttleLoopCount > 0 &&
+        _currentRound >= _shuttleLoopCount &&
+        _currentStepIndex >= _shuttleSteps.length - 1;
+    if (isFinalFiniteStep) {
+      await _completeTimer(completedAt: _now(), playAlert: true);
+      return;
+    }
+
+    _currentStepIndex = (_currentStepIndex + 1) % _shuttleSteps.length;
+    if (_currentStepIndex == 0) {
+      _currentRound++;
+    }
+    _plannedSeconds = _shuttleSteps[_currentStepIndex].durationSeconds;
+    _remainingMs = _plannedSeconds * 1000;
+    if (isRunning) {
+      _targetEnd = _now().add(Duration(milliseconds: _remainingMs));
+    }
+    _safeNotifyListeners();
+
+    await _feedback.triggerTapFeedback();
     await _persistSnapshot();
   }
 
@@ -288,7 +540,23 @@ class TimerController extends ChangeNotifier {
     _syncRemainingFromClock();
     _stopTicker();
     if (_remainingMs <= 0) {
-      await _completeTimer(completedAt: _targetEnd ?? _now(), playAlert: true);
+      if (isShuttleMode) {
+        await _advanceShuttleOrComplete(
+          stepEndedAt: _targetEnd ?? _now(),
+          playAlert: true,
+        );
+        if (isRunning) {
+          _syncRemainingFromClock();
+          _stopTicker();
+          _state = TimerRunState.paused;
+          _targetEnd = null;
+          _safeNotifyListeners();
+          await _feedback.triggerTapFeedback();
+          await _persistSnapshot();
+        }
+      } else {
+        await _completeTimer(completedAt: _targetEnd ?? _now(), playAlert: true);
+      }
       return;
     }
     _state = TimerRunState.paused;
@@ -327,6 +595,7 @@ class TimerController extends ChangeNotifier {
     }
     _isQuickRest = false;
     _preRestWorkout = null;
+    _resetShuttleProgress();
     _state = TimerRunState.idle;
     _remainingMs = _plannedSeconds * 1000;
     _targetEnd = null;
@@ -337,6 +606,16 @@ class TimerController extends ChangeNotifier {
     await _feedback.stopCompletionAlert();
     await _feedback.triggerTapFeedback();
     await _persistSnapshot();
+  }
+
+  void _resetShuttleProgress() {
+    _currentStepIndex = 0;
+    _currentRound = 1;
+    _completedStepsCount = 0;
+    _accumulatedElapsedMs = 0;
+    if (isShuttleMode) {
+      _plannedSeconds = _shuttleSteps.first.durationSeconds;
+    }
   }
 
   Future<void> addDuration(Duration extra) async {
@@ -367,23 +646,49 @@ class TimerController extends ChangeNotifier {
     _syncRemainingFromClock();
     _stopTicker();
     final endedAt = _now();
-    final actualSeconds = elapsedSeconds.clamp(1, _plannedSeconds);
+    final int actualSeconds;
+    final int plannedSecondsForRecord;
+    final TimerRecordStatus status;
+    final String recordNote;
+
+    if (isShuttleMode) {
+      actualSeconds = totalShuttleElapsedSeconds.clamp(1, maxDurationSeconds);
+      final cycleSec = shuttleCycleSeconds.clamp(1, maxDurationSeconds);
+      plannedSecondsForRecord = _shuttleLoopCount > 0
+          ? (cycleSec * _shuttleLoopCount).clamp(1, maxDurationSeconds)
+          : (actualSeconds > cycleSec ? actualSeconds : cycleSec);
+      status = _shuttleLoopCount == 0 &&
+              _completedStepsCount >= _shuttleSteps.length
+          ? TimerRecordStatus.completed
+          : TimerRecordStatus.earlyCompleted;
+      final summaryText = _buildShuttleRecordNote();
+      recordNote = _note.isEmpty ? summaryText : '$_note · $summaryText';
+    } else {
+      actualSeconds = elapsedSeconds.clamp(1, _plannedSeconds);
+      plannedSecondsForRecord = _plannedSeconds;
+      status = TimerRecordStatus.earlyCompleted;
+      recordNote = _note;
+    }
+
     final startedAt =
         _startedAt ?? endedAt.subtract(Duration(seconds: actualSeconds));
 
     final record = TimerRecord(
       id: _generateId(),
       title: _title,
-      plannedDurationSeconds: _plannedSeconds,
+      plannedDurationSeconds: plannedSecondsForRecord,
       actualDurationSeconds: actualSeconds,
       startedAt: startedAt,
       endedAt: endedAt,
-      status: TimerRecordStatus.earlyCompleted,
-      note: _note,
+      status: status,
+      note: recordNote,
+      shuttleSteps: isShuttleMode ? _shuttleSteps : const [],
+      shuttleLoopCount: isShuttleMode ? _shuttleLoopCount : 0,
     );
 
     // Transition synchronously before async I/O so double-taps cannot log duplicates.
     final previousRecords = _records;
+    _resetShuttleProgress();
     _state = TimerRunState.idle;
     _remainingMs = _plannedSeconds * 1000;
     _targetEnd = null;
@@ -399,6 +704,11 @@ class TimerController extends ChangeNotifier {
     await _persistSnapshot();
     await _feedback.triggerTapFeedback();
     return record;
+  }
+
+  String _buildShuttleRecordNote() {
+    final fullRounds = _completedStepsCount ~/ _shuttleSteps.length;
+    return '往返 $fullRounds 轮 · 完成 $_completedStepsCount 个阶段';
   }
 
   Future<void> acknowledgeCompletion() async {
@@ -419,6 +729,7 @@ class TimerController extends ChangeNotifier {
     _isQuickRest = false;
     _preRestWorkout = null;
     _hasUnacknowledgedCompletion = false;
+    _resetShuttleProgress();
     _remainingMs = _plannedSeconds * 1000;
     _startedAt = current;
     _state = TimerRunState.running;
@@ -443,9 +754,17 @@ class TimerController extends ChangeNotifier {
         note: _note,
         plannedSeconds: _plannedSeconds,
         selectedPresetId: _selectedPresetId,
+        shuttleSteps: _shuttleSteps,
+        shuttleLoopCount: _shuttleLoopCount,
       );
     }
     _isQuickRest = true;
+    _shuttleSteps = const [];
+    _shuttleLoopCount = 0;
+    _currentStepIndex = 0;
+    _currentRound = 1;
+    _completedStepsCount = 0;
+    _accumulatedElapsedMs = 0;
     _restFinishedWorkoutTitle = null;
     _hasUnacknowledgedCompletion = false;
     _selectedPresetId = null;
@@ -469,7 +788,15 @@ class TimerController extends ChangeNotifier {
     if (prev == null) return;
     _title = prev.title;
     _note = prev.note;
-    _plannedSeconds = prev.plannedSeconds;
+    _shuttleSteps = prev.shuttleSteps;
+    _shuttleLoopCount = prev.shuttleLoopCount;
+    _currentStepIndex = 0;
+    _currentRound = 1;
+    _completedStepsCount = 0;
+    _accumulatedElapsedMs = 0;
+    _plannedSeconds = isShuttleMode
+        ? _shuttleSteps.first.durationSeconds
+        : prev.plannedSeconds;
     _selectedPresetId = prev.selectedPresetId;
   }
 
@@ -479,9 +806,102 @@ class TimerController extends ChangeNotifier {
     if (!isRunning || _targetEnd == null) return;
     _syncRemainingFromClock();
     if (_remainingMs <= 0) {
-      await _completeTimer(completedAt: _targetEnd!, playAlert: true);
+      if (isShuttleMode) {
+        await _advanceShuttleOrComplete(
+          stepEndedAt: _targetEnd!,
+          playAlert: true,
+        );
+      } else {
+        await _completeTimer(completedAt: _targetEnd!, playAlert: true);
+      }
     } else {
       _safeNotifyListeners();
+    }
+  }
+
+  Future<void> _advanceShuttleOrComplete({
+    required DateTime stepEndedAt,
+    required bool playAlert,
+  }) async {
+    _accumulatedElapsedMs += _plannedSeconds * 1000;
+    _completedStepsCount++;
+
+    final isFinalFiniteStep =
+        _shuttleLoopCount > 0 &&
+        _currentRound >= _shuttleLoopCount &&
+        _currentStepIndex >= _shuttleSteps.length - 1;
+    if (isFinalFiniteStep) {
+      await _completeTimer(completedAt: stepEndedAt, playAlert: playAlert);
+      return;
+    }
+
+    var nextIndex = (_currentStepIndex + 1) % _shuttleSteps.length;
+    var nextRound = nextIndex == 0 ? _currentRound + 1 : _currentRound;
+    var overshootMs = _now().difference(stepEndedAt).inMilliseconds;
+    if (overshootMs < 0) overshootMs = 0;
+
+    var cursorEnd = stepEndedAt;
+    final cycleMs = shuttleCycleSeconds * 1000;
+
+    // Fast-forward full cycles in O(1) across long offline / background gaps.
+    if (cycleMs > 0 && overshootMs >= cycleMs) {
+      final fullCyclesInOvershoot = overshootMs ~/ cycleMs;
+      final cyclesToSkip = _shuttleLoopCount > 0
+          ? fullCyclesInOvershoot.clamp(
+              0,
+              (_shuttleLoopCount - nextRound).clamp(0, fullCyclesInOvershoot),
+            )
+          : fullCyclesInOvershoot;
+      if (cyclesToSkip > 0) {
+        _accumulatedElapsedMs += cyclesToSkip * cycleMs;
+        _completedStepsCount += cyclesToSkip * _shuttleSteps.length;
+        nextRound += cyclesToSkip;
+        overshootMs -= cyclesToSkip * cycleMs;
+        cursorEnd = cursorEnd.add(Duration(milliseconds: cyclesToSkip * cycleMs));
+      }
+    }
+
+    // Advance remaining partial steps (bounded by _shuttleSteps.length).
+    for (var i = 0; i < _shuttleSteps.length; i++) {
+      final stepDurationMs = _shuttleSteps[nextIndex].durationSeconds * 1000;
+      if (overshootMs < stepDurationMs) {
+        break;
+      }
+      _accumulatedElapsedMs += stepDurationMs;
+      _completedStepsCount++;
+      overshootMs -= stepDurationMs;
+      cursorEnd = cursorEnd.add(Duration(milliseconds: stepDurationMs));
+
+      final finishedFinite =
+          _shuttleLoopCount > 0 &&
+          nextRound >= _shuttleLoopCount &&
+          nextIndex >= _shuttleSteps.length - 1;
+      if (finishedFinite) {
+        await _completeTimer(completedAt: cursorEnd, playAlert: playAlert);
+        return;
+      }
+
+      nextIndex = (nextIndex + 1) % _shuttleSteps.length;
+      if (nextIndex == 0) {
+        nextRound++;
+      }
+    }
+
+    _currentStepIndex = nextIndex;
+    _currentRound = nextRound;
+    _plannedSeconds = _shuttleSteps[_currentStepIndex].durationSeconds;
+    _remainingMs = (_plannedSeconds * 1000) - overshootMs;
+    if (_remainingMs <= 0) {
+      _remainingMs = 1;
+    }
+    _state = TimerRunState.running;
+    _targetEnd = _now().add(Duration(milliseconds: _remainingMs));
+    _startTicker();
+    _safeNotifyListeners();
+
+    await _persistSnapshot();
+    if (playAlert && _soundEnabled) {
+      await _feedback.playCompletionAlert();
     }
   }
 
@@ -519,18 +939,41 @@ class TimerController extends ChangeNotifier {
     _remainingMs = 0;
     _state = TimerRunState.completed;
 
+    final int totalActualSeconds;
+    final int plannedForRecord;
+    final String recordNote;
+
+    if (isShuttleMode) {
+      totalActualSeconds =
+          (_accumulatedElapsedMs / 1000).round().clamp(1, maxDurationSeconds);
+      plannedForRecord = _shuttleLoopCount > 0
+          ? (shuttleCycleSeconds * _shuttleLoopCount).clamp(
+              1,
+              maxDurationSeconds,
+            )
+          : totalActualSeconds;
+      final summaryText = _buildShuttleRecordNote();
+      recordNote = _note.isEmpty ? summaryText : '$_note · $summaryText';
+    } else {
+      totalActualSeconds = _plannedSeconds;
+      plannedForRecord = _plannedSeconds;
+      recordNote = _note;
+    }
+
     final started =
-        _startedAt ?? completedAt.subtract(Duration(seconds: _plannedSeconds));
+        _startedAt ?? completedAt.subtract(Duration(seconds: totalActualSeconds));
 
     final record = TimerRecord(
       id: _generateId(),
       title: _title,
-      plannedDurationSeconds: _plannedSeconds,
-      actualDurationSeconds: _plannedSeconds,
+      plannedDurationSeconds: plannedForRecord,
+      actualDurationSeconds: totalActualSeconds,
       startedAt: started,
       endedAt: completedAt,
       status: TimerRecordStatus.completed,
-      note: _note,
+      note: recordNote,
+      shuttleSteps: isShuttleMode ? _shuttleSteps : const [],
+      shuttleLoopCount: isShuttleMode ? _shuttleLoopCount : 0,
     );
 
     final previousRecords = _records;
@@ -614,15 +1057,62 @@ class TimerController extends ChangeNotifier {
     return summary;
   }
 
+  List<ShuttleStep> _sanitizeShuttleSteps(List<ShuttleStep> steps) {
+    return steps
+        .map(
+          (step) => ShuttleStep(
+            title: step.title.trim().isEmpty ? '阶段' : step.title.trim(),
+            durationSeconds: step.durationSeconds.clamp(1, maxDurationSeconds),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  void _applyPresetState(TimerPreset preset) {
+    _selectedPresetId = preset.id;
+    _title = preset.label;
+    _note = preset.note;
+    if (preset.isShuttle) {
+      _shuttleSteps = preset.shuttleSteps;
+      _shuttleLoopCount = preset.shuttleLoopCount;
+      _lastShuttleSteps = _shuttleSteps;
+      _lastShuttleLoopCount = _shuttleLoopCount;
+    } else {
+      _shuttleSteps = const [];
+      _shuttleLoopCount = 0;
+    }
+    _resetShuttleProgress();
+    if (!preset.isShuttle) {
+      _plannedSeconds = preset.durationSeconds;
+    }
+    _remainingMs = _plannedSeconds * 1000;
+    _state = TimerRunState.idle;
+    _targetEnd = null;
+    _startedAt = null;
+    _hasUnacknowledgedCompletion = false;
+  }
+
   Future<TimerPreset> addPreset({
     required String label,
     required Duration duration,
     String note = '',
     bool selectAfterAdd = false,
+    List<ShuttleStep> shuttleSteps = const [],
+    int shuttleLoopCount = 0,
   }) async {
-    final seconds = duration.inSeconds.clamp(1, maxDurationSeconds);
+    final isShuttlePreset = shuttleSteps.length >= 2;
+    final sanitizedSteps = isShuttlePreset
+        ? _sanitizeShuttleSteps(shuttleSteps)
+        : const <ShuttleStep>[];
+    final seconds = isShuttlePreset
+        ? sanitizedSteps
+              .fold<int>(0, (sum, s) => sum + s.durationSeconds)
+              .clamp(1, maxDurationSeconds)
+        : duration.inSeconds.clamp(1, maxDurationSeconds);
     final trimmed = label.trim().isEmpty
-        ? DurationFormatter.formatHumanDuration(seconds)
+        ? (isShuttlePreset
+              ? ShuttleStep.buildTitle(sanitizedSteps)
+              : DurationFormatter.formatHumanDuration(seconds))
         : label.trim();
     final trimmedNote = note.trim();
 
@@ -632,19 +1122,13 @@ class TimerController extends ChangeNotifier {
       durationSeconds: seconds,
       note: trimmedNote,
       isCustom: true,
+      shuttleSteps: isShuttlePreset ? List.unmodifiable(sanitizedSteps) : const [],
+      shuttleLoopCount: isShuttlePreset ? shuttleLoopCount.clamp(0, 999) : 0,
     );
 
     _presets = [..._presets, preset];
     if (selectAfterAdd && (isIdle || isCompleted)) {
-      _selectedPresetId = preset.id;
-      _title = preset.label;
-      _note = preset.note;
-      _plannedSeconds = preset.durationSeconds;
-      _remainingMs = _plannedSeconds * 1000;
-      _state = TimerRunState.idle;
-      _targetEnd = null;
-      _startedAt = null;
-      _hasUnacknowledgedCompletion = false;
+      _applyPresetState(preset);
     }
     _safeNotifyListeners();
     await _storage.savePresets(_presets);
@@ -659,20 +1143,49 @@ class TimerController extends ChangeNotifier {
     required String label,
     required Duration duration,
     String note = '',
+    List<ShuttleStep>? shuttleSteps,
+    int? shuttleLoopCount,
   }) async {
-    final seconds = duration.inSeconds.clamp(1, maxDurationSeconds);
-    final trimmed = label.trim().isEmpty
-        ? DurationFormatter.formatHumanDuration(seconds)
-        : label.trim();
     final trimmedNote = note.trim();
 
     TimerPreset? updatedPreset;
     _presets = _presets.map((p) {
       if (p.id != id) return p;
+
+      final List<ShuttleStep> nextSteps;
+      final int nextLoopCount;
+      if (shuttleSteps != null) {
+        nextSteps = shuttleSteps.length >= 2
+            ? List.unmodifiable(_sanitizeShuttleSteps(shuttleSteps))
+            : const [];
+        nextLoopCount = nextSteps.isNotEmpty
+            ? (shuttleLoopCount ?? p.shuttleLoopCount).clamp(0, 999)
+            : 0;
+      } else {
+        nextSteps = p.shuttleSteps;
+        nextLoopCount = shuttleLoopCount != null && nextSteps.isNotEmpty
+            ? shuttleLoopCount.clamp(0, 999)
+            : p.shuttleLoopCount;
+      }
+
+      final isShuttlePreset = nextSteps.length >= 2;
+      final seconds = isShuttlePreset
+          ? nextSteps
+                .fold<int>(0, (sum, s) => sum + s.durationSeconds)
+                .clamp(1, maxDurationSeconds)
+          : duration.inSeconds.clamp(1, maxDurationSeconds);
+      final trimmedLabel = label.trim().isEmpty
+          ? (isShuttlePreset
+                ? ShuttleStep.buildTitle(nextSteps)
+                : DurationFormatter.formatHumanDuration(seconds))
+          : label.trim();
+
       updatedPreset = p.copyWith(
-        label: trimmed,
+        label: trimmedLabel,
         durationSeconds: seconds,
         note: trimmedNote,
+        shuttleSteps: nextSteps,
+        shuttleLoopCount: nextLoopCount,
       );
       return updatedPreset!;
     }).toList();
@@ -682,14 +1195,7 @@ class TimerController extends ChangeNotifier {
         _selectedPresetId == id &&
         (isIdle || isCompleted);
     if (shouldSyncTimer) {
-      _title = updatedPreset!.label;
-      _note = updatedPreset!.note;
-      _plannedSeconds = updatedPreset!.durationSeconds;
-      _remainingMs = _plannedSeconds * 1000;
-      _state = TimerRunState.idle;
-      _targetEnd = null;
-      _startedAt = null;
-      _hasUnacknowledgedCompletion = false;
+      _applyPresetState(updatedPreset!);
     }
 
     _safeNotifyListeners();
@@ -783,10 +1289,31 @@ class TimerController extends ChangeNotifier {
     _selectedPresetId = null;
     _title = record.title;
     _note = record.note;
-    _plannedSeconds = record.plannedDurationSeconds.clamp(
-      1,
-      maxDurationSeconds,
-    );
+    if (record.isShuttle) {
+      _shuttleSteps = List.unmodifiable(record.shuttleSteps);
+      _shuttleLoopCount = record.shuttleLoopCount.clamp(0, 999);
+      _currentStepIndex = 0;
+      _currentRound = 1;
+      _completedStepsCount = 0;
+      _accumulatedElapsedMs = 0;
+      _lastShuttleSteps = _shuttleSteps;
+      _lastShuttleLoopCount = _shuttleLoopCount;
+      _plannedSeconds = _shuttleSteps.first.durationSeconds.clamp(
+        1,
+        maxDurationSeconds,
+      );
+    } else {
+      _shuttleSteps = const [];
+      _shuttleLoopCount = 0;
+      _currentStepIndex = 0;
+      _currentRound = 1;
+      _completedStepsCount = 0;
+      _accumulatedElapsedMs = 0;
+      _plannedSeconds = record.plannedDurationSeconds.clamp(
+        1,
+        maxDurationSeconds,
+      );
+    }
     _remainingMs = _plannedSeconds * 1000;
     _state = TimerRunState.idle;
     _targetEnd = null;
@@ -929,6 +1456,12 @@ class TimerController extends ChangeNotifier {
         targetEndEpochMs: _targetEnd?.millisecondsSinceEpoch,
         startedAtEpochMs: _startedAt?.millisecondsSinceEpoch,
         selectedPresetId: _selectedPresetId,
+        shuttleSteps: _shuttleSteps,
+        shuttleLoopCount: _shuttleLoopCount,
+        currentStepIndex: _currentStepIndex,
+        currentRound: _currentRound,
+        completedStepsCount: _completedStepsCount,
+        accumulatedElapsedMs: _accumulatedElapsedMs,
       ),
     );
   }

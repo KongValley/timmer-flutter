@@ -24,6 +24,10 @@ class DurationPickerDialog extends StatefulWidget {
     this.showLabelField = false,
     this.showNoteField = false,
     this.labelRequired = false,
+    this.labelFieldLabel = '预设名称',
+    this.labelFieldHint = '例如：午休、煮咖啡、专项练习',
+    this.noteFieldLabel = '默认备注（可选）',
+    this.noteFieldHint = '应用此预设时自动带入备注',
   });
 
   final Duration initialDuration;
@@ -34,6 +38,10 @@ class DurationPickerDialog extends StatefulWidget {
   final bool showLabelField;
   final bool showNoteField;
   final bool labelRequired;
+  final String labelFieldLabel;
+  final String labelFieldHint;
+  final String noteFieldLabel;
+  final String noteFieldHint;
 
   static Future<DurationPickerResult?> show(
     BuildContext context, {
@@ -45,6 +53,10 @@ class DurationPickerDialog extends StatefulWidget {
     bool showLabelField = false,
     bool showNoteField = false,
     bool labelRequired = false,
+    String labelFieldLabel = '预设名称',
+    String labelFieldHint = '例如：午休、煮咖啡、专项练习',
+    String noteFieldLabel = '默认备注（可选）',
+    String noteFieldHint = '应用此预设时自动带入备注',
   }) {
     return showDialog<DurationPickerResult>(
       context: context,
@@ -57,6 +69,10 @@ class DurationPickerDialog extends StatefulWidget {
         showLabelField: showLabelField,
         showNoteField: showNoteField,
         labelRequired: labelRequired,
+        labelFieldLabel: labelFieldLabel,
+        labelFieldHint: labelFieldHint,
+        noteFieldLabel: noteFieldLabel,
+        noteFieldHint: noteFieldHint,
       ),
     );
   }
@@ -213,9 +229,9 @@ class _DurationPickerDialogState extends State<DurationPickerDialog> {
               if (widget.showLabelField) ...[
                 TextField(
                   controller: _labelController,
-                  decoration: const InputDecoration(
-                    labelText: '预设名称',
-                    hintText: '例如：午休、煮咖啡、专项练习',
+                  decoration: InputDecoration(
+                    labelText: widget.labelFieldLabel,
+                    hintText: widget.labelFieldHint,
                   ),
                   maxLength: 24,
                   textInputAction: widget.showNoteField
@@ -232,9 +248,9 @@ class _DurationPickerDialogState extends State<DurationPickerDialog> {
               if (widget.showNoteField) ...[
                 TextField(
                   controller: _noteController,
-                  decoration: const InputDecoration(
-                    labelText: '默认备注（可选）',
-                    hintText: '应用此预设时自动带入备注',
+                  decoration: InputDecoration(
+                    labelText: widget.noteFieldLabel,
+                    hintText: widget.noteFieldHint,
                   ),
                   maxLength: 80,
                 ),

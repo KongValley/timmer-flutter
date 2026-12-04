@@ -4,6 +4,7 @@ import '../controllers/timer_controller.dart';
 import '../models/timer_record.dart';
 import '../utils/app_snack_bar.dart';
 import '../utils/duration_formatter.dart';
+import 'motion_widgets.dart';
 
 class RecordsPane extends StatefulWidget {
   const RecordsPane({
@@ -310,11 +311,20 @@ class _RecordsPaneState extends State<RecordsPane> {
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final record = filtered[index];
-                return _RecordCard(
+                final card = _RecordCard(
+                  key: ValueKey(record.id),
                   record: record,
                   onReplay: () => _applyRecord(record),
                   onEditNote: () => _editRecordNote(record),
                   onDelete: () => _deleteWithUndo(record),
+                );
+                if (index >= 6) return card;
+                return AnimatedEntrance(
+                  key: ValueKey('anim_${record.id}'),
+                  delay: Duration(milliseconds: 30 * index),
+                  duration: const Duration(milliseconds: 240),
+                  offset: const Offset(0, 0.03),
+                  child: card,
                 );
               },
             ),
@@ -365,12 +375,19 @@ class _StatCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: Align(
+                key: ValueKey(value),
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 2),
@@ -391,6 +408,7 @@ class _StatCard extends StatelessWidget {
 
 class _RecordCard extends StatelessWidget {
   const _RecordCard({
+    super.key,
     required this.record,
     required this.onReplay,
     required this.onEditNote,
@@ -491,27 +509,33 @@ class _RecordCard extends StatelessWidget {
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  if (record.note.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colorScheme.surfaceContainerHighest.withValues(
-                          alpha: 0.5,
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        record.note,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topLeft,
+                    child: record.note.isNotEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colorScheme.surfaceContainerHighest
+                                    .withValues(alpha: 0.5),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                record.note,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                 ],
               ),
             ),

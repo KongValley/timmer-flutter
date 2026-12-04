@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'shuttle_step.dart';
+
 @immutable
 class TimerPreset {
   const TimerPreset({
@@ -8,6 +10,8 @@ class TimerPreset {
     required this.durationSeconds,
     this.note = '',
     this.isCustom = false,
+    this.shuttleSteps = const [],
+    this.shuttleLoopCount = 0,
   });
 
   final String id;
@@ -15,6 +19,14 @@ class TimerPreset {
   final int durationSeconds;
   final String note;
   final bool isCustom;
+  final List<ShuttleStep> shuttleSteps;
+  final int shuttleLoopCount;
+
+  bool get isShuttle => shuttleSteps.length >= 2;
+
+  int get cycleDurationSeconds => isShuttle
+      ? shuttleSteps.fold<int>(0, (sum, step) => sum + step.durationSeconds)
+      : durationSeconds;
 
   Duration get duration => Duration(seconds: durationSeconds);
 
@@ -24,6 +36,8 @@ class TimerPreset {
     int? durationSeconds,
     String? note,
     bool? isCustom,
+    List<ShuttleStep>? shuttleSteps,
+    int? shuttleLoopCount,
   }) {
     return TimerPreset(
       id: id ?? this.id,
@@ -31,6 +45,8 @@ class TimerPreset {
       durationSeconds: durationSeconds ?? this.durationSeconds,
       note: note ?? this.note,
       isCustom: isCustom ?? this.isCustom,
+      shuttleSteps: shuttleSteps ?? this.shuttleSteps,
+      shuttleLoopCount: shuttleLoopCount ?? this.shuttleLoopCount,
     );
   }
 
@@ -41,16 +57,30 @@ class TimerPreset {
       'durationSeconds': durationSeconds,
       'note': note,
       'isCustom': isCustom,
+      if (isShuttle) ...{
+        'shuttleSteps': shuttleSteps.map((s) => s.toJson()).toList(),
+        'shuttleLoopCount': shuttleLoopCount,
+      },
     };
   }
 
   factory TimerPreset.fromJson(Map<String, dynamic> json) {
+    final rawSteps = json['shuttleSteps'] as List<dynamic>?;
+    final steps = rawSteps == null
+        ? const <ShuttleStep>[]
+        : rawSteps
+              .whereType<Map<String, dynamic>>()
+              .map(ShuttleStep.fromJson)
+              .toList();
+
     return TimerPreset(
       id: json['id'] as String,
       label: json['label'] as String,
       durationSeconds: (json['durationSeconds'] as num).toInt(),
       note: json['note'] as String? ?? '',
       isCustom: json['isCustom'] as bool? ?? false,
+      shuttleSteps: steps.length >= 2 ? List.unmodifiable(steps) : const [],
+      shuttleLoopCount: (json['shuttleLoopCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -103,10 +133,19 @@ class TimerPreset {
             other.label == label &&
             other.durationSeconds == durationSeconds &&
             other.note == note &&
-            other.isCustom == isCustom;
+            other.isCustom == isCustom &&
+            listEquals(other.shuttleSteps, shuttleSteps) &&
+            other.shuttleLoopCount == shuttleLoopCount;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, label, durationSeconds, note, isCustom);
+  int get hashCode => Object.hash(
+    id,
+    label,
+    durationSeconds,
+    note,
+    isCustom,
+    Object.hashAll(shuttleSteps),
+    shuttleLoopCount,
+  );
 }

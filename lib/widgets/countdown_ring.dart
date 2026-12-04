@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/timer_snapshot.dart';
 import '../models/workout_stats.dart';
 import '../utils/duration_formatter.dart';
+import 'motion_widgets.dart';
 
 class CountdownRing extends StatelessWidget {
   const CountdownRing({
@@ -15,6 +16,11 @@ class CountdownRing extends StatelessWidget {
     required this.state,
     required this.estimatedEndTime,
     this.onTapWhenIdle,
+    this.isShuttleMode = false,
+    this.activePhaseTitle,
+    this.nextPhaseSummary,
+    this.roundLabel,
+    this.totalElapsedSeconds = 0,
   });
 
   final int displaySeconds;
@@ -23,6 +29,11 @@ class CountdownRing extends StatelessWidget {
   final TimerRunState state;
   final DateTime? estimatedEndTime;
   final VoidCallback? onTapWhenIdle;
+  final bool isShuttleMode;
+  final String? activePhaseTitle;
+  final String? nextPhaseSummary;
+  final String? roundLabel;
+  final int totalElapsedSeconds;
 
   @override
   Widget build(BuildContext context) {
@@ -36,29 +47,97 @@ class CountdownRing extends StatelessWidget {
     switch (state) {
       case TimerRunState.idle:
         ringColor = colorScheme.primary;
-        statusLabel = '准备运动';
+        statusLabel = isShuttleMode ? (roundLabel ?? '往返就绪') : '准备运动';
         statusColor = colorScheme.primary;
         break;
       case TimerRunState.running:
         ringColor = colorScheme.primary;
-        statusLabel = '训练中';
+        statusLabel = isShuttleMode ? (roundLabel ?? '往返训练中') : '训练中';
         statusColor = colorScheme.primary;
         break;
       case TimerRunState.paused:
         ringColor = colorScheme.tertiary;
-        statusLabel = '已暂停';
+        statusLabel = isShuttleMode ? '往返已暂停' : '已暂停';
         statusColor = colorScheme.tertiary;
         break;
       case TimerRunState.completed:
         ringColor = colorScheme.secondary;
-        statusLabel = '打卡完成';
+        statusLabel = isShuttleMode ? '往返完成' : '打卡完成';
         statusColor = colorScheme.secondary;
         break;
     }
 
     final formattedTime = DurationFormatter.formatCountdown(displaySeconds);
     final isHoursVisible = displaySeconds >= 3600;
-    final timeFontSize = isHoursVisible ? 44.0 : 56.0;
+    final hasShuttlePhaseTitle =
+        isShuttleMode &&
+        activePhaseTitle != null &&
+        activePhaseTitle!.isNotEmpty;
+    final timeFontSize = hasShuttlePhaseTitle
+        ? (isHoursVisible ? 38.0 : 44.0)
+        : (isHoursVisible ? 42.0 : 52.0);
+    final canTapRing =
+        (state == TimerRunState.idle || state == TimerRunState.completed) &&
+        onTapWhenIdle != null;
+
+    final Widget subInfo;
+    if (isShuttleMode) {
+      subInfo = _buildShuttleSubInfo(theme, colorScheme);
+    } else if (state == TimerRunState.running && estimatedEndTime != null) {
+      subInfo = Column(
+        key: const ValueKey('running_subinfo'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.notifications_none_rounded,
+                size: 14,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '${DurationFormatter.formatClockTime(estimatedEndTime!)} 结束',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 240),
+            child: Text(
+              WorkoutCalculator.activePhaseTip(progress),
+              key: ValueKey(WorkoutCalculator.activePhaseTip(progress)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      );
+    } else if (state == TimerRunState.idle) {
+      subInfo = Text(
+        '点击圆环自定义时长',
+        key: const ValueKey('idle_subinfo'),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: colorScheme.onSurfaceVariant,
+        ),
+      );
+    } else {
+      subInfo = Text(
+        '目标 ${DurationFormatter.formatHumanDuration(plannedSeconds)}',
+        key: ValueKey('goal_$plannedSeconds'),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: colorScheme.onSurfaceVariant,
+        ),
+      );
+    }
 
     return Center(
       child: LayoutBuilder(
@@ -66,113 +145,130 @@ class CountdownRing extends StatelessWidget {
           final maxWidth = constraints.maxWidth.isFinite
               ? constraints.maxWidth
               : 280.0;
-          final size = math.min(maxWidth, 272.0).clamp(210.0, 272.0);
+          final size = math.min(maxWidth, 232.0).clamp(192.0, 232.0);
 
-          return Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: state == TimerRunState.idle || state == TimerRunState.completed
-                  ? onTapWhenIdle
-                  : null,
-              borderRadius: BorderRadius.circular(size / 2),
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: CustomPaint(
-                  painter: _RingPainter(
-                    progress: progress,
-                    trackColor: colorScheme.surfaceContainerHighest.withValues(
-                      alpha: 0.75,
-                    ),
-                    progressColor: ringColor,
-                    isCompleted: state == TimerRunState.completed,
-                  ),
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: statusColor.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              statusLabel,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: statusColor,
-                                fontWeight: FontWeight.w600,
+          return BouncyPress(
+            enabled: canTapRing,
+            pressedScale: 0.97,
+            child: AnimatedScale(
+              scale: state == TimerRunState.completed ? 1.03 : 1.0,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutBack,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: canTapRing ? onTapWhenIdle : null,
+                  borderRadius: BorderRadius.circular(size / 2),
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(end: progress),
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, animatedProgress, child) {
+                        return TweenAnimationBuilder<Color?>(
+                          tween: ColorTween(end: ringColor),
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, animatedColor, _) {
+                            return CustomPaint(
+                              painter: _RingPainter(
+                                progress: animatedProgress,
+                                trackColor: colorScheme.surfaceContainerHighest
+                                    .withValues(alpha: 0.75),
+                                progressColor: animatedColor ?? ringColor,
+                                isCompleted: state == TimerRunState.completed,
                               ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              formattedTime,
-                              key: const Key('countdown_display_text'),
-                              style: theme.textTheme.displayLarge?.copyWith(
-                                fontSize: timeFontSize,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.5,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                                color: colorScheme.onSurface,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          if (state == TimerRunState.running &&
-                              estimatedEndTime != null) ...[
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.notifications_none_rounded,
-                                  size: 14,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${DurationFormatter.formatClockTime(estimatedEndTime!)} 结束',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
+                              child: child,
+                            );
+                          },
+                        );
+                      },
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 200),
+                                transitionBuilder: (child, anim) {
+                                  return FadeTransition(
+                                    opacity: anim,
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(
+                                        begin: 0.92,
+                                        end: 1.0,
+                                      ).animate(anim),
+                                      child: child,
+                                    ),
+                                  );
+                                },
+                                child: AnimatedContainer(
+                                  key: ValueKey(statusLabel),
+                                  duration: const Duration(milliseconds: 220),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: statusColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    statusLabel,
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(
+                                          color: statusColor,
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                   ),
                                 ),
+                              ),
+                              SizedBox(height: hasShuttlePhaseTitle ? 6 : 10),
+                              if (hasShuttlePhaseTitle) ...[
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  child: Text(
+                                    activePhaseTitle!,
+                                    key: ValueKey(
+                                      'shuttle_phase_$activePhaseTitle',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      color: colorScheme.primary,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
                               ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              WorkoutCalculator.activePhaseTip(progress),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colorScheme.primary,
-                                fontWeight: FontWeight.w600,
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  formattedTime,
+                                  key: const Key('countdown_display_text'),
+                                  style: theme.textTheme.displayLarge?.copyWith(
+                                    fontSize: timeFontSize,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.5,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                    color: colorScheme.onSurface,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ]
-                          else if (state == TimerRunState.idle)
-                            Text(
-                              '点击圆环自定义时长',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
+                              SizedBox(height: hasShuttlePhaseTitle ? 4 : 8),
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 200),
+                                child: subInfo,
                               ),
-                            )
-                          else
-                            Text(
-                              '目标 ${DurationFormatter.formatHumanDuration(plannedSeconds)}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -182,6 +278,44 @@ class CountdownRing extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+
+  Widget _buildShuttleSubInfo(ThemeData theme, ColorScheme colorScheme) {
+    final nextText = nextPhaseSummary?.trim() ?? '';
+    final elapsedText = totalElapsedSeconds > 0
+        ? '累计 ${DurationFormatter.formatHumanDuration(totalElapsedSeconds)}'
+        : '';
+
+    return Column(
+      key: ValueKey('shuttle_subinfo_${state.name}_$nextText'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (nextText.isNotEmpty && state != TimerRunState.completed)
+          Text(
+            nextText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colorScheme.primary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        if (state == TimerRunState.idle)
+          Text(
+            '点击圆环配置阶段',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          )
+        else if (elapsedText.isNotEmpty)
+          Text(
+            elapsedText,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+      ],
     );
   }
 }

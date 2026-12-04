@@ -6,6 +6,7 @@ import '../controllers/timer_controller.dart';
 import '../models/timer_preset.dart';
 import '../utils/duration_formatter.dart';
 import 'duration_picker_dialog.dart';
+import 'shuttle_config_dialog.dart';
 
 class PresetManagerDialog extends StatelessWidget {
   const PresetManagerDialog({
@@ -45,6 +46,31 @@ class PresetManagerDialog extends StatelessWidget {
   }
 
   Future<void> _editPreset(BuildContext context, TimerPreset preset) async {
+    if (preset.isShuttle) {
+      final result = await ShuttleConfigDialog.show(
+        context,
+        initialSteps: preset.shuttleSteps,
+        initialLoopCount: preset.shuttleLoopCount,
+        initialTitle: preset.label,
+        initialNote: preset.note,
+        dialogTitle: '编辑往返预设',
+        confirmText: '保存修改',
+        showSaveAsPresetButton: false,
+        showNoteField: true,
+      );
+      if (result != null) {
+        await controller.updatePreset(
+          preset.id,
+          label: result.title,
+          duration: result.cycleDuration,
+          note: result.note,
+          shuttleSteps: result.steps,
+          shuttleLoopCount: result.loopCount,
+        );
+      }
+      return;
+    }
+
     final result = await DurationPickerDialog.show(
       context,
       initialDuration: preset.duration,
@@ -183,6 +209,9 @@ class PresetManagerDialog extends StatelessWidget {
                                 DurationFormatter.formatHumanDuration(
                                   preset.durationSeconds,
                                 );
+                            final baseLabel = preset.isShuttle
+                                ? '往返 · ${DurationFormatter.formatHumanDuration(preset.cycleDurationSeconds)}/轮 · ${preset.shuttleLoopCount == 0 ? '无限循环' : '共${preset.shuttleLoopCount}轮'}'
+                                : durationLabel;
 
                             return Card(
                               key: ValueKey('preset_row_${preset.id}'),
@@ -222,8 +251,8 @@ class PresetManagerDialog extends StatelessWidget {
                                 ),
                                 subtitle: Text(
                                   preset.note.isNotEmpty
-                                      ? '$durationLabel · ${preset.note}'
-                                      : durationLabel,
+                                      ? '$baseLabel · ${preset.note}'
+                                      : baseLabel,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),

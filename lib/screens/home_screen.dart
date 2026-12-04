@@ -6,10 +6,12 @@ import '../controllers/timer_controller.dart';
 import '../models/workout_stats.dart';
 import '../utils/app_snack_bar.dart';
 import '../utils/duration_formatter.dart';
+import '../widgets/motion_widgets.dart';
 import '../widgets/motivation_pane.dart';
 import '../widgets/records_pane.dart';
 import '../widgets/timer_pane.dart';
 import '../widgets/workout_celebration_dialog.dart';
+import 'about_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -28,6 +30,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _desktopRightTabIndex = 0;
   bool _completionDialogOpen = false;
   String? _lastShownRecordId;
+  bool _avatarPrecached = false;
 
   @override
   void initState() {
@@ -36,6 +39,15 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkCompletionDialog();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_avatarPrecached) {
+      _avatarPrecached = true;
+      precacheImage(const AssetImage(AboutScreen.githubAvatarAsset), context);
+    }
   }
 
   @override
@@ -231,16 +243,24 @@ class _HomeScreenState extends State<HomeScreen> {
                           style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      if (!isWide &&
-                          _mobileTabIndex != 0 &&
-                          (controller.isRunning || controller.isPaused)) ...[
-                        const SizedBox(width: 8),
-                        _MiniRunningPill(
-                          displaySeconds: controller.displaySeconds,
-                          isPaused: controller.isPaused,
-                          onTap: () => setState(() => _mobileTabIndex = 0),
-                        ),
-                      ],
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        child: (!isWide &&
+                                _mobileTabIndex != 0 &&
+                                (controller.isRunning || controller.isPaused))
+                            ? Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: _MiniRunningPill(
+                                  displaySeconds: controller.displaySeconds,
+                                  isPaused: controller.isPaused,
+                                  onTap: () =>
+                                      setState(() => _mobileTabIndex = 0),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                     ],
                   ),
                   actions: [
@@ -254,6 +274,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     IconButton(
                       key: const Key('btn_toggle_sound'),
+                      visualDensity: VisualDensity.compact,
                       tooltip: controller.soundEnabled ? '提示音：开启' : '提示音：静音',
                       onPressed: () =>
                           controller.setSoundEnabled(!controller.soundEnabled),
@@ -265,9 +286,24 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     IconButton(
                       key: const Key('btn_toggle_theme'),
+                      visualDensity: VisualDensity.compact,
                       tooltip: _themeTooltip(controller.themeMode),
                       onPressed: controller.cycleThemeMode,
                       icon: Icon(_themeIcon(controller.themeMode)),
+                    ),
+                    IconButton(
+                      key: const Key('btn_open_about'),
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '关于',
+                      onPressed: () {
+                        AppSnackBar.dismissCurrent(context);
+                        Navigator.of(context).push(
+                          buildSmoothPageRoute<void>(
+                            builder: (_) => const AboutScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.info_outline_rounded),
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -337,7 +373,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                   ),
                                   Expanded(
-                                    child: IndexedStack(
+                                    child: AnimatedIndexedStack(
                                       index: _desktopRightTabIndex,
                                       children: [
                                         RecordsPane(controller: controller),
@@ -350,7 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         )
-                      : IndexedStack(
+                      : AnimatedIndexedStack(
                           index: _mobileTabIndex,
                           children: [
                             TimerPane(

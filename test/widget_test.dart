@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timmer_flutter/controllers/timer_controller.dart';
 import 'package:timmer_flutter/main.dart';
+import 'package:timmer_flutter/screens/about_screen.dart';
 import 'package:timmer_flutter/services/timer_feedback_service.dart';
 import 'package:timmer_flutter/services/timer_storage_service.dart';
 import 'package:timmer_flutter/theme/app_theme.dart';
+import 'package:timmer_flutter/utils/app_snack_bar.dart';
 
 class _SilentFeedbackService implements TimerFeedbackService {
   @override
@@ -528,6 +530,207 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(SnackBar), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'about page showcases personal GitHub, copies links, handles fallback, and closes on Esc/back',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              final args = call.arguments as Map<dynamic, dynamic>;
+              copiedText = args['text'] as String?;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final controller = await buildController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      // Open About page from Home AppBar.
+      await tester.tap(find.byKey(const Key('btn_open_about')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('关于'), findsOneWidget);
+      expect(find.byKey(const Key('img_github_avatar')), findsOneWidget);
+      expect(find.text('大鹏'), findsOneWidget);
+      expect(find.text('@KongValley'), findsOneWidget);
+      expect(find.text("console.log('Hello World!');"), findsOneWidget);
+      expect(find.text('https://github.com/KongValley'), findsWidgets);
+      expect(
+        find.text('https://github.com/KongValley/timmer-flutter'),
+        findsOneWidget,
+      );
+      expect(find.text('https://conboo.cn/'), findsNothing);
+
+      // Copy GitHub URL -> shows SnackBar; first Esc dismisses SnackBar, second Esc pops AboutScreen.
+      await tester.tap(find.byKey(const Key('btn_copy_github_profile')));
+      await tester.pumpAndSettle();
+      expect(copiedText, 'https://github.com/KongValley');
+      expect(find.byType(SnackBar), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('@KongValley'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('@KongValley'), findsNothing);
+      expect(find.text('运动打卡计时'), findsOneWidget);
+
+      // Verify Android back closes active SnackBar first and then pops AboutScreen.
+      await tester.tap(find.byKey(const Key('btn_open_about')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_copy_github_profile')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsOneWidget);
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('@KongValley'), findsOneWidget);
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('@KongValley'), findsNothing);
+      expect(find.text('运动打卡计时'), findsOneWidget);
+
+      // Verify external URL launcher & fallback copy behavior directly.
+      Uri? launchedUri;
+      var shouldSucceed = true;
+      final snackController = AppSnackBarController();
+      addTearDown(snackController.dispose);
+
+      await tester.pumpWidget(
+        AppSnackBarScope(
+          controller: snackController,
+          child: MaterialApp(
+            scaffoldMessengerKey: snackController.messengerKey,
+            home: AboutScreen(
+              onOpenUrl: (uri) async {
+                launchedUri = uri;
+                return shouldSucceed;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('btn_open_github_profile')));
+      await tester.pumpAndSettle();
+      expect(launchedUri.toString(), 'https://github.com/KongValley');
+      expect(find.byType(SnackBar), findsNothing);
+
+      shouldSucceed = false;
+      copiedText = null;
+      await tester.tap(find.byKey(const Key('btn_open_github_profile')));
+      await tester.pumpAndSettle();
+      expect(copiedText, 'https://github.com/KongValley');
+      expect(find.byType(SnackBar), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'shuttle loop timer alternates high-knees and squats, configures steps, and checks in',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var fakeNow = DateTime(2026, 11, 27, 18, 0, 0);
+      final controller = await buildController(clock: () => fakeNow);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      // Switch to shuttle loop mode -> shows 高抬腿 30秒 ⇄ 深蹲 30秒.
+      await tester.tap(find.byKey(const Key('btn_mode_shuttle')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('高抬腿'), findsOneWidget);
+      expect(find.text('00:30'), findsOneWidget);
+      expect(find.text('1. 高抬腿 30秒'), findsOneWidget);
+      expect(find.text('2. 深蹲 30秒'), findsOneWidget);
+
+      // Start shuttle timer and advance 30 seconds -> transitions to 深蹲 30s.
+      await tester.tap(find.byKey(const Key('btn_start_timer')));
+      await tester.pumpAndSettle();
+
+      fakeNow = fakeNow.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+
+      expect(find.text('深蹲'), findsOneWidget);
+      expect(find.text('00:30'), findsOneWidget);
+      expect(find.text('第 1 轮 · 无限循环'), findsOneWidget);
+
+      // Advance another 30 seconds -> loops back to 高抬腿 Round 2.
+      fakeNow = fakeNow.add(const Duration(seconds: 30));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+
+      expect(find.text('高抬腿'), findsOneWidget);
+      expect(find.text('第 2 轮 · 无限循环'), findsOneWidget);
+
+      // Skip directly to next step, advance 10s, then complete check-in.
+      await tester.tap(find.byKey(const Key('btn_next_shuttle_step')));
+      await tester.pumpAndSettle();
+      expect(find.text('深蹲'), findsOneWidget);
+
+      fakeNow = fakeNow.add(const Duration(seconds: 10));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.byKey(const Key('btn_finish_early')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(controller.records, hasLength(1));
+      expect(controller.records.first.isShuttle, isTrue);
+
+      // Dismiss SnackBar and open ShuttleConfigDialog to save a shuttle preset.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('btn_custom_duration')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('配置往返计时'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_shuttle_loop_fixed')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('text_shuttle_loop_count')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_shuttle_save_preset')));
+      await tester.pumpAndSettle();
+
+      expect(controller.presets.last.isShuttle, isTrue);
+      expect(controller.presets.last.shuttleLoopCount, 4);
+
+      // Verify Esc closes ShuttleConfigDialog cleanly when reopened.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_custom_duration')));
+      await tester.pumpAndSettle();
+      expect(find.text('配置往返计时'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('配置往返计时'), findsNothing);
     },
   );
 }

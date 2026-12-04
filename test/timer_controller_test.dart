@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timmer_flutter/controllers/timer_controller.dart';
+import 'package:timmer_flutter/models/shuttle_step.dart';
 import 'package:timmer_flutter/models/timer_record.dart';
 import 'package:timmer_flutter/models/timer_snapshot.dart';
 import 'package:timmer_flutter/models/workout_stats.dart';
@@ -448,4 +449,125 @@ void main() {
     expect(controller.records, hasLength(recordCountBeforeRest));
     expect(controller.restFinishedWorkoutTitle, '核心燃脂');
   });
+
+  test(
+    'shuttle loop alternates steps indefinitely, supports finite completion, offline O(1) recovery, and preset replay',
+    () async {
+      // 1. Default shuttle switch sets 高抬腿 30s ⇄ 深蹲 30s (infinite loop).
+      await controller.switchToShuttleMode();
+      expect(controller.isShuttleMode, isTrue);
+      expect(controller.shuttleLoopCount, 0);
+      expect(controller.currentShuttleStep?.title, '高抬腿');
+      expect(controller.nextShuttleStep?.title, '深蹲');
+      expect(controller.plannedSeconds, 30);
+      expect(controller.currentRound, 1);
+
+      await controller.start();
+
+      // Advance 30s -> transitions automatically to 深蹲 (Round 1) with alert chime.
+      currentTime = currentTime.add(const Duration(seconds: 30));
+      await controller.tick();
+      expect(controller.isRunning, isTrue);
+      expect(controller.currentStepIndex, 1);
+      expect(controller.currentRound, 1);
+      expect(controller.currentShuttleStep?.title, '深蹲');
+      expect(controller.displaySeconds, 30);
+      expect(feedback.playAlertCount, 1);
+
+      // Advance 30s -> loops automatically back to 高抬腿 (Round 2).
+      currentTime = currentTime.add(const Duration(seconds: 30));
+      await controller.tick();
+      expect(controller.currentStepIndex, 0);
+      expect(controller.currentRound, 2);
+      expect(controller.currentShuttleStep?.title, '高抬腿');
+      expect(controller.totalShuttleElapsedSeconds, 60);
+      expect(feedback.playAlertCount, 2);
+
+      // Skip directly to 深蹲, advance 12s, and complete early -> logs consolidated shuttle record.
+      await controller.skipToNextShuttleStep();
+      expect(controller.currentStepIndex, 1);
+      currentTime = currentTime.add(const Duration(seconds: 12));
+      await controller.tick();
+
+      final earlyRecord = await controller.completeEarly();
+      expect(earlyRecord, isNotNull);
+      expect(earlyRecord!.isShuttle, isTrue);
+      expect(earlyRecord.shuttleSteps, hasLength(2));
+      expect(earlyRecord.actualDurationSeconds, 72);
+      expect(controller.isIdle, isTrue);
+      expect(controller.currentStepIndex, 0);
+      expect(controller.currentRound, 1);
+
+      // 2. Finite shuttle loop auto-completes at end of last round and grants reward.
+      await controller.setShuttleConfig(
+        steps: const [
+          ShuttleStep(title: '冲刺', durationSeconds: 20),
+          ShuttleStep(title: '慢走', durationSeconds: 10),
+        ],
+        loopCount: 2,
+      );
+      expect(controller.shuttleCycleSeconds, 30);
+      await controller.start();
+
+      // Simulate app restart 45s later -> O(1) recovery puts us 15s into Round 2 step 0 (5s remaining).
+      currentTime = currentTime.add(const Duration(seconds: 45));
+      final storage1 = await TimerStorageService.create();
+      final restored = TimerController(
+        storage: storage1,
+        feedbackService: feedback,
+        clock: () => currentTime,
+      );
+      await restored.initialize();
+      expect(restored.isRunning, isTrue);
+      expect(restored.isShuttleMode, isTrue);
+      expect(restored.currentRound, 2);
+      expect(restored.currentStepIndex, 0);
+      expect(restored.displaySeconds, 5);
+
+      // Advance remaining 15s (5s step0 + 10s step1) -> completes finite workout!
+      currentTime = currentTime.add(const Duration(seconds: 15));
+      await restored.tick();
+      expect(restored.isCompleted, isTrue);
+      expect(restored.records.first.status, TimerRecordStatus.completed);
+      expect(restored.records.first.isShuttle, isTrue);
+      expect(restored.records.first.actualDurationSeconds, 60);
+      expect(restored.lastReward, isNotNull);
+      restored.dispose();
+
+      // 3. Save, update, persist, and select a shuttle preset.
+      final savedPreset = await controller.addPreset(
+        label: '高抬腿深蹲组',
+        duration: const Duration(seconds: 60),
+        shuttleSteps: ShuttleStep.defaultSteps(),
+        shuttleLoopCount: 3,
+      );
+      await controller.updatePreset(
+        savedPreset.id,
+        label: '高抬腿深蹲进阶',
+        duration: const Duration(seconds: 70),
+        shuttleSteps: const [
+          ShuttleStep(title: '高抬腿', durationSeconds: 40),
+          ShuttleStep(title: '深蹲', durationSeconds: 30),
+        ],
+        shuttleLoopCount: 5,
+      );
+      final updated = controller.presets.firstWhere(
+        (p) => p.id == savedPreset.id,
+      );
+      expect(updated.isShuttle, isTrue);
+      expect(updated.cycleDurationSeconds, 70);
+      expect(updated.shuttleLoopCount, 5);
+
+      await controller.reset();
+      await controller.selectPreset(updated);
+      expect(controller.isShuttleMode, isTrue);
+      expect(controller.plannedSeconds, 40);
+      expect(controller.shuttleLoopCount, 5);
+
+      // 4. Switching back to single mode restores single timer state without losing shuttle presets.
+      await controller.switchToSingleMode();
+      expect(controller.isShuttleMode, isFalse);
+      expect(controller.presets.any((p) => p.id == savedPreset.id), isTrue);
+    },
+  );
 }
