@@ -6,6 +6,7 @@ import '../controllers/timer_controller.dart';
 import '../models/workout_stats.dart';
 import '../utils/app_snack_bar.dart';
 import '../utils/duration_formatter.dart';
+import '../widgets/hyper_island_dialog.dart';
 import '../widgets/motion_widgets.dart';
 import '../widgets/motivation_pane.dart';
 import '../widgets/records_pane.dart';
@@ -237,7 +238,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const SizedBox(width: 8),
                       const Flexible(
                         child: Text(
-                          '运动打卡计时',
+                          '运动打卡',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontWeight: FontWeight.w700),
@@ -272,6 +273,25 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: Icon(Icons.keyboard_alt_outlined, size: 20),
                         ),
                       ),
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      IconButton(
+                        key: const Key('btn_hyper_island'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: controller.hyperIslandEnabled
+                            ? '小米超级岛 / 实况通知：已开启'
+                            : '小米超级岛 / 实况通知：已关闭',
+                        onPressed: () =>
+                            HyperIslandStatusDialog.show(context, controller),
+                        icon: Icon(
+                          controller.hyperIslandEnabled
+                              ? Icons.notifications_active_outlined
+                              : Icons.notifications_paused_outlined,
+                          color: controller.hyperIslandEnabled
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                        ),
+                      ),
                     IconButton(
                       key: const Key('btn_toggle_sound'),
                       visualDensity: VisualDensity.compact,
@@ -299,7 +319,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         AppSnackBar.dismissCurrent(context);
                         Navigator.of(context).push(
                           buildSmoothPageRoute<void>(
-                            builder: (_) => const AboutScreen(),
+                            builder: (_) => AboutScreen(
+                              controller: widget.controller,
+                            ),
                           ),
                         );
                       },

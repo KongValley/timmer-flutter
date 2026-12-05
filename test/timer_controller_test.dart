@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timmer_flutter/controllers/timer_controller.dart';
@@ -5,6 +7,8 @@ import 'package:timmer_flutter/models/shuttle_step.dart';
 import 'package:timmer_flutter/models/timer_record.dart';
 import 'package:timmer_flutter/models/timer_snapshot.dart';
 import 'package:timmer_flutter/models/workout_stats.dart';
+import 'package:timmer_flutter/services/display_refresh_service.dart';
+import 'package:timmer_flutter/services/hyper_island_service.dart';
 import 'package:timmer_flutter/services/timer_feedback_service.dart';
 import 'package:timmer_flutter/services/timer_storage_service.dart';
 import 'package:timmer_flutter/utils/duration_formatter.dart';
@@ -27,6 +31,74 @@ class FakeFeedbackService implements TimerFeedbackService {
   @override
   Future<void> triggerTapFeedback() async {
     tapCount++;
+  }
+}
+
+class FakeLiveIslandService implements LiveIslandService {
+  final StreamController<LiveIslandAction> _actions =
+      StreamController<LiveIslandAction>.broadcast();
+  final List<LiveIslandState> syncedStates = [];
+  int cancelCount = 0;
+  int requestPermissionCount = 0;
+  int openSettingsCount = 0;
+  bool permissionGranted = true;
+  LiveIslandCapabilities capabilities = const LiveIslandCapabilities(
+    isXiaomi: true,
+    isSupported: true,
+    androidSdk: 36,
+    hyperOsVersion: 'OS3.0',
+    focusProtocolVersion: 3,
+    isIslandFeatureEnabled: true,
+    canShowFocus: false,
+    canPostPromoted: true,
+    hasPostNotificationsPermission: true,
+  );
+
+  @override
+  Stream<LiveIslandAction> get actions => _actions.stream;
+
+  @override
+  Future<void> cancel() async {
+    cancelCount++;
+  }
+
+  @override
+  Future<LiveIslandCapabilities> getCapabilities() async => capabilities;
+
+  @override
+  Future<void> openNotificationSettings() async {
+    openSettingsCount++;
+  }
+
+  @override
+  Future<bool> requestNotificationPermission() async {
+    requestPermissionCount++;
+    capabilities = LiveIslandCapabilities(
+      isXiaomi: capabilities.isXiaomi,
+      isSupported: capabilities.isSupported,
+      androidSdk: capabilities.androidSdk,
+      hyperOsVersion: capabilities.hyperOsVersion,
+      focusProtocolVersion: capabilities.focusProtocolVersion,
+      isIslandFeatureEnabled: capabilities.isIslandFeatureEnabled,
+      canShowFocus: capabilities.canShowFocus,
+      canPostPromoted: capabilities.canPostPromoted,
+      hasPostNotificationsPermission: permissionGranted,
+    );
+    return permissionGranted;
+  }
+
+  @override
+  Future<void> syncState(LiveIslandState state) async {
+    syncedStates.add(state);
+  }
+
+  void emitAction(LiveIslandAction action) {
+    _actions.add(action);
+  }
+
+  @override
+  void dispose() {
+    _actions.close();
   }
 }
 
@@ -570,4 +642,147 @@ void main() {
       expect(controller.presets.any((p) => p.id == savedPreset.id), isTrue);
     },
   );
+
+  test(
+    'syncs active shuttle and single sessions to HyperIsland and responds to island actions',
+    () async {
+      final fakeIsland = FakeLiveIslandService();
+      final islandController = TimerController(
+        storage: storage,
+        feedbackService: feedback,
+        liveIslandService: fakeIsland,
+        clock: () => currentTime,
+      );
+      await islandController.initialize();
+      addTearDown(() {
+        islandController.dispose();
+        fakeIsland.dispose();
+      });
+
+      expect(islandController.islandCapabilities.focusProtocolVersion, 3);
+      expect(islandController.islandCapabilities.isXiaomi, isTrue);
+
+      await islandController.switchToShuttleMode();
+      await islandController.start();
+
+      expect(fakeIsland.syncedStates, isNotEmpty);
+      expect(fakeIsland.syncedStates.last.state, TimerRunState.running);
+      expect(fakeIsland.syncedStates.last.isShuttle, isTrue);
+      expect(fakeIsland.syncedStates.last.activePhaseTitle, '高抬腿');
+      expect(fakeIsland.syncedStates.last.nextPhaseTitle, '深蹲');
+      expect(fakeIsland.syncedStates.last.stepDurationsSeconds, [30, 30]);
+
+      // Simulate tapping Pause from Xiaomi Super Island / Live Update notification.
+      fakeIsland.emitAction(LiveIslandAction.pause);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(islandController.isPaused, isTrue);
+      expect(fakeIsland.syncedStates.last.state, TimerRunState.paused);
+
+      // Simulate tapping Resume from notification.
+      fakeIsland.emitAction(LiveIslandAction.resume);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(islandController.isRunning, isTrue);
+
+      // Simulate tapping Next Stage in shuttle mode -> switches directly to 深蹲.
+      fakeIsland.emitAction(LiveIslandAction.nextStep);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(islandController.currentShuttleStep?.title, '深蹲');
+      expect(fakeIsland.syncedStates.last.activePhaseTitle, '深蹲');
+      expect(fakeIsland.syncedStates.last.nextPhaseTitle, '高抬腿');
+
+      // Disabling HyperIsland cancels active island notification immediately.
+      await islandController.setHyperIslandEnabled(false);
+      expect(islandController.hyperIslandEnabled, isFalse);
+      expect(fakeIsland.cancelCount, 1);
+
+      await islandController.setHyperIslandEnabled(true);
+      expect(fakeIsland.syncedStates.last.enabled, isTrue);
+      expect(fakeIsland.syncedStates.last.activePhaseTitle, '深蹲');
+
+      // Advancing 10s then tapping Finish Early logs record & cancels live notification.
+      currentTime = currentTime.add(const Duration(seconds: 10));
+      await islandController.tick();
+      fakeIsland.emitAction(LiveIslandAction.finishEarly);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(islandController.isIdle, isTrue);
+      expect(islandController.records, hasLength(1));
+      expect(fakeIsland.cancelCount, 2);
+    },
+  );
+
+  test(
+    'configures and persists in-app 120Hz+ display refresh rate mode',
+    () async {
+      final fakeDisplay = _FakeDisplayRefreshService();
+      final refreshController = TimerController(
+        storage: storage,
+        feedbackService: feedback,
+        displayRefreshService: fakeDisplay,
+      );
+      await refreshController.initialize();
+      addTearDown(refreshController.dispose);
+
+      expect(refreshController.displayRefreshMode, DisplayRefreshMode.highest);
+      expect(fakeDisplay.appliedModes, [DisplayRefreshMode.highest]);
+      expect(refreshController.displayRefreshInfo.supportsHighRefresh, isTrue);
+      expect(
+        refreshController.displayRefreshInfo.maxSupportedRefreshRate,
+        120,
+      );
+
+      await refreshController.setDisplayRefreshMode(DisplayRefreshMode.adaptive);
+      expect(
+        refreshController.displayRefreshMode,
+        DisplayRefreshMode.adaptive,
+      );
+      expect(fakeDisplay.appliedModes.last, DisplayRefreshMode.adaptive);
+      expect(
+        storage.loadDisplayRefreshMode(),
+        DisplayRefreshMode.adaptive,
+      );
+
+      await refreshController.setDisplayRefreshMode(DisplayRefreshMode.standard);
+      expect(
+        refreshController.displayRefreshInfo.targetRefreshRate,
+        60,
+      );
+      await refreshController.openDisplaySettings();
+      expect(fakeDisplay.openSettingsCount, 1);
+    },
+  );
+}
+
+class _FakeDisplayRefreshService implements DisplayRefreshService {
+  final List<DisplayRefreshMode> appliedModes = [];
+  int openSettingsCount = 0;
+  DisplayRefreshMode _mode = DisplayRefreshMode.highest;
+
+  @override
+  Future<DisplayRefreshInfo> getDisplayInfo() async {
+    return DisplayRefreshInfo(
+      mode: _mode,
+      currentRefreshRate: _mode == DisplayRefreshMode.standard ? 60 : 120,
+      targetRefreshRate: _mode == DisplayRefreshMode.standard ? 60 : 120,
+      maxSupportedRefreshRate: 120,
+      activeModeId: _mode == DisplayRefreshMode.standard ? 1 : 2,
+      preferredModeId: _mode == DisplayRefreshMode.standard ? 1 : 2,
+      supportedRefreshRates: const [60, 90, 120],
+    );
+  }
+
+  @override
+  Future<void> openDisplaySettings() async {
+    openSettingsCount++;
+  }
+
+  @override
+  Future<DisplayRefreshInfo> setRefreshMode(DisplayRefreshMode mode) async {
+    _mode = mode;
+    appliedModes.add(mode);
+    return getDisplayInfo();
+  }
 }

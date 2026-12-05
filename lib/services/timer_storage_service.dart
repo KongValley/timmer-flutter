@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/timer_preset.dart';
 import '../models/timer_record.dart';
 import '../models/timer_snapshot.dart';
+import 'display_refresh_service.dart';
 
 class TimerStorageService {
   TimerStorageService(this._prefs);
@@ -16,6 +17,8 @@ class TimerStorageService {
   static const _soundEnabledKey = 'timmer_sound_enabled_v1';
   static const _themeModeKey = 'timmer_theme_mode_v1';
   static const _dailyGoalMinutesKey = 'timmer_daily_goal_minutes_v1';
+  static const _hyperIslandEnabledKey = 'timmer_hyper_island_enabled_v1';
+  static const _displayRefreshModeKey = 'timmer_display_refresh_mode_v1';
 
   final SharedPreferences _prefs;
 
@@ -109,5 +112,23 @@ class TimerStorageService {
 
   Future<void> saveDailyGoalMinutes(int minutes) async {
     await _prefs.setInt(_dailyGoalMinutesKey, minutes.clamp(5, 240));
+  }
+
+  bool loadHyperIslandEnabled() {
+    return _prefs.getBool(_hyperIslandEnabledKey) ?? true;
+  }
+
+  Future<void> saveHyperIslandEnabled(bool enabled) async {
+    await _prefs.setBool(_hyperIslandEnabledKey, enabled);
+  }
+
+  DisplayRefreshMode loadDisplayRefreshMode() {
+    return DisplayRefreshMode.fromWire(
+      _prefs.getString(_displayRefreshModeKey),
+    );
+  }
+
+  Future<void> saveDisplayRefreshMode(DisplayRefreshMode mode) async {
+    await _prefs.setString(_displayRefreshModeKey, mode.name);
   }
 }

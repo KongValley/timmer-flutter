@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'controllers/timer_controller.dart';
@@ -8,6 +9,8 @@ import 'utils/app_snack_bar.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Smooth pointer resampling onto 120Hz+ / 144Hz+ vsync boundaries.
+  GestureBinding.instance.resamplingEnabled = true;
   final storage = await TimerStorageService.create();
   final controller = TimerController(storage: storage);
   await controller.initialize();
@@ -44,7 +47,7 @@ class _TimmerAppState extends State<TimmerApp> {
         builder: (context, _) {
           return MaterialApp(
             scaffoldMessengerKey: _snackBarController.messengerKey,
-            title: '运动打卡计时',
+            title: '运动打卡',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),

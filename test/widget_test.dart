@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timmer_flutter/controllers/timer_controller.dart';
 import 'package:timmer_flutter/main.dart';
 import 'package:timmer_flutter/screens/about_screen.dart';
+import 'package:timmer_flutter/services/display_refresh_service.dart';
+import 'package:timmer_flutter/services/hyper_island_service.dart';
 import 'package:timmer_flutter/services/timer_feedback_service.dart';
 import 'package:timmer_flutter/services/timer_storage_service.dart';
 import 'package:timmer_flutter/theme/app_theme.dart';
@@ -21,13 +23,81 @@ class _SilentFeedbackService implements TimerFeedbackService {
   Future<void> triggerTapFeedback() async {}
 }
 
+class _FakeWidgetLiveIslandService implements LiveIslandService {
+  @override
+  Stream<LiveIslandAction> get actions => const Stream.empty();
+
+  @override
+  Future<void> cancel() async {}
+
+  @override
+  void dispose() {}
+
+  @override
+  Future<LiveIslandCapabilities> getCapabilities() async {
+    return const LiveIslandCapabilities(
+      isXiaomi: true,
+      isSupported: true,
+      androidSdk: 36,
+      hyperOsVersion: 'OS3.0',
+      focusProtocolVersion: 3,
+      isIslandFeatureEnabled: true,
+      canShowFocus: false,
+      canPostPromoted: true,
+      hasPostNotificationsPermission: true,
+    );
+  }
+
+  @override
+  Future<void> openNotificationSettings() async {}
+
+  @override
+  Future<bool> requestNotificationPermission() async => true;
+
+  @override
+  Future<void> syncState(LiveIslandState state) async {}
+}
+
+class _FakeWidgetDisplayRefreshService implements DisplayRefreshService {
+  DisplayRefreshMode _mode = DisplayRefreshMode.highest;
+
+  @override
+  Future<DisplayRefreshInfo> getDisplayInfo() async {
+    return DisplayRefreshInfo(
+      mode: _mode,
+      currentRefreshRate: _mode == DisplayRefreshMode.standard ? 60 : 120,
+      targetRefreshRate: _mode == DisplayRefreshMode.standard ? 60 : 120,
+      maxSupportedRefreshRate: 120,
+      activeModeId: _mode == DisplayRefreshMode.standard ? 1 : 2,
+      preferredModeId: _mode == DisplayRefreshMode.standard ? 1 : 2,
+      supportedRefreshRates: const [60, 90, 120],
+    );
+  }
+
+  @override
+  Future<void> openDisplaySettings() async {}
+
+  @override
+  Future<DisplayRefreshInfo> setRefreshMode(DisplayRefreshMode mode) async {
+    _mode = mode;
+    return getDisplayInfo();
+  }
+}
+
 void main() {
-  Future<TimerController> buildController({DateTime Function()? clock}) async {
+  Future<TimerController> buildController({
+    DateTime Function()? clock,
+    LiveIslandService? liveIslandService,
+    DisplayRefreshService? displayRefreshService,
+  }) async {
     SharedPreferences.setMockInitialValues({});
     final storage = await TimerStorageService.create();
     final controller = TimerController(
       storage: storage,
       feedbackService: _SilentFeedbackService(),
+      liveIslandService: liveIslandService ?? _FakeWidgetLiveIslandService(),
+      displayRefreshService:
+          displayRefreshService ?? _FakeWidgetDisplayRefreshService(),
       clock: clock,
     );
     await controller.initialize();
@@ -49,7 +119,7 @@ void main() {
     await tester.pumpWidget(TimmerApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('运动打卡计时'), findsOneWidget);
+    expect(find.text('运动打卡'), findsOneWidget);
     expect(find.text('15:00'), findsOneWidget);
     expect(find.text('计时记录'), findsOneWidget);
     expect(find.text('今日待打卡'), findsOneWidget);
@@ -505,7 +575,7 @@ void main() {
       expect(await tester.binding.handlePopRoute(), isTrue);
       await tester.pumpAndSettle();
       expect(find.byType(SnackBar), findsNothing);
-      expect(find.text('运动打卡计时'), findsOneWidget);
+      expect(find.text('运动打卡'), findsOneWidget);
 
       // Once SnackBar is gone, Back passes through cleanly as normal app exit.
       expect(await tester.binding.handlePopRoute(), isFalse);
@@ -567,6 +637,7 @@ void main() {
 
       expect(find.text('关于'), findsOneWidget);
       expect(find.byKey(const Key('img_github_avatar')), findsOneWidget);
+      expect(find.byKey(const Key('img_app_poster_logo')), findsOneWidget);
       expect(find.text('大鹏'), findsOneWidget);
       expect(find.text('@KongValley'), findsOneWidget);
       expect(find.text("console.log('Hello World!');"), findsOneWidget);
@@ -591,7 +662,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.text('@KongValley'), findsNothing);
-      expect(find.text('运动打卡计时'), findsOneWidget);
+      expect(find.text('运动打卡'), findsOneWidget);
 
       // Verify Android back closes active SnackBar first and then pops AboutScreen.
       await tester.tap(find.byKey(const Key('btn_open_about')));
@@ -608,7 +679,7 @@ void main() {
       expect(await tester.binding.handlePopRoute(), isTrue);
       await tester.pumpAndSettle();
       expect(find.text('@KongValley'), findsNothing);
-      expect(find.text('运动打卡计时'), findsOneWidget);
+      expect(find.text('运动打卡'), findsOneWidget);
 
       // Verify external URL launcher & fallback copy behavior directly.
       Uri? launchedUri;
@@ -731,6 +802,62 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.text('配置往返计时'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'android shows Xiaomi Super Island dialog with capability diagnostics and toggle',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await TimerStorageService.create();
+      final controller = TimerController(
+        storage: storage,
+        feedbackService: _SilentFeedbackService(),
+        liveIslandService: _FakeWidgetLiveIslandService(),
+        displayRefreshService: _FakeWidgetDisplayRefreshService(),
+      );
+      await controller.initialize();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('btn_hyper_island')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_hyper_island')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('小米超级岛 / 实况通知'), findsOneWidget);
+      expect(find.text('HyperOS OS3.0 · SDK 36'), findsOneWidget);
+      expect(find.text('协议 v3 · 已启用特性'), findsOneWidget);
+      expect(find.textContaining('最高 120Hz'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('switch_hyper_island_enabled')));
+      await tester.pumpAndSettle();
+      expect(controller.hyperIslandEnabled, isFalse);
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('小米超级岛 / 实况通知'), findsNothing);
+
+      // Open About screen on Android and verify in-app 120Hz+ refresh controls.
+      await tester.tap(find.byKey(const Key('btn_open_about')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('card_display_refresh_settings')),
+        findsOneWidget,
+      );
+      expect(find.text('面板最高 120Hz'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('btn_refresh_adaptive')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_refresh_adaptive')));
+      await tester.pumpAndSettle();
+      expect(controller.displayRefreshMode, DisplayRefreshMode.adaptive);
+      await tester.ensureVisible(find.byKey(const Key('btn_refresh_highest')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_refresh_highest')));
+      await tester.pumpAndSettle();
+      expect(controller.displayRefreshMode, DisplayRefreshMode.highest);
     },
   );
 }

@@ -162,29 +162,14 @@ class CountdownRing extends StatelessWidget {
                   child: SizedBox(
                     width: size,
                     height: size,
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween<double>(end: progress),
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      builder: (context, animatedProgress, child) {
-                        return TweenAnimationBuilder<Color?>(
-                          tween: ColorTween(end: ringColor),
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, animatedColor, _) {
-                            return CustomPaint(
-                              painter: _RingPainter(
-                                progress: animatedProgress,
-                                trackColor: colorScheme.surfaceContainerHighest
-                                    .withValues(alpha: 0.75),
-                                progressColor: animatedColor ?? ringColor,
-                                isCompleted: state == TimerRunState.completed,
-                              ),
-                              child: child,
-                            );
-                          },
-                        );
-                      },
+                    child: _SmoothRingTransition(
+                      progress: progress,
+                      isRunning: state == TimerRunState.running,
+                      trackColor: colorScheme.surfaceContainerHighest.withValues(
+                        alpha: 0.75,
+                      ),
+                      ringColor: ringColor,
+                      isCompleted: state == TimerRunState.completed,
                       child: Center(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -316,6 +301,117 @@ class CountdownRing extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _SmoothRingTransition extends StatefulWidget {
+  const _SmoothRingTransition({
+    required this.progress,
+    required this.isRunning,
+    required this.trackColor,
+    required this.ringColor,
+    required this.isCompleted,
+    required this.child,
+  });
+
+  final double progress;
+  final bool isRunning;
+  final Color trackColor;
+  final Color ringColor;
+  final bool isCompleted;
+  final Widget child;
+
+  @override
+  State<_SmoothRingTransition> createState() => _SmoothRingTransitionState();
+}
+
+class _SmoothRingTransitionState extends State<_SmoothRingTransition>
+    with TickerProviderStateMixin {
+  late final AnimationController _progressController;
+  late final AnimationController _colorController;
+  late double _fromProgress;
+  late double _toProgress;
+  late Curve _progressCurve;
+  late Color _fromColor;
+  late Color _toColor;
+
+  @override
+  void initState() {
+    super.initState();
+    _fromProgress = widget.progress;
+    _toProgress = widget.progress;
+    _progressCurve = Curves.linear;
+    _progressController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..value = 1.0;
+
+    _fromColor = widget.ringColor;
+    _toColor = widget.ringColor;
+    _colorController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    )..value = 1.0;
+  }
+
+  @override
+  void didUpdateWidget(covariant _SmoothRingTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.progress != oldWidget.progress) {
+      final currentVal = _currentProgress();
+      final delta = oldWidget.progress - widget.progress;
+      final isSteadyTick =
+          widget.isRunning && delta > 0 && delta <= 0.12;
+      _fromProgress = currentVal;
+      _toProgress = widget.progress;
+      _progressCurve = isSteadyTick ? Curves.linear : Curves.easeOutCubic;
+      _progressController.duration = isSteadyTick
+          ? const Duration(milliseconds: 110)
+          : const Duration(milliseconds: 240);
+      _progressController.forward(from: 0.0);
+    }
+
+    if (widget.ringColor != oldWidget.ringColor) {
+      _fromColor = _currentColor();
+      _toColor = widget.ringColor;
+      _colorController.forward(from: 0.0);
+    }
+  }
+
+  double _currentProgress() {
+    final t = _progressCurve.transform(_progressController.value);
+    return _fromProgress + (_toProgress - _fromProgress) * t;
+  }
+
+  Color _currentColor() {
+    final t = Curves.easeOutCubic.transform(_colorController.value);
+    return Color.lerp(_fromColor, _toColor, t) ?? _toColor;
+  }
+
+  @override
+  void dispose() {
+    _progressController.dispose();
+    _colorController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([_progressController, _colorController]),
+      child: widget.child,
+      builder: (context, child) {
+        return CustomPaint(
+          painter: _RingPainter(
+            progress: _currentProgress(),
+            trackColor: widget.trackColor,
+            progressColor: _currentColor(),
+            isCompleted: widget.isCompleted,
+          ),
+          child: child,
+        );
+      },
     );
   }
 }

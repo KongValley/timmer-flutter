@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../controllers/timer_controller.dart';
+import '../services/display_refresh_service.dart';
 import '../utils/app_snack_bar.dart';
 import '../widgets/motion_widgets.dart';
 
@@ -11,13 +14,18 @@ class AboutScreen extends StatelessWidget {
   const AboutScreen({
     super.key,
     this.onOpenUrl,
+    this.controller,
   });
 
   /// Optional override for launching external links (useful in tests).
   final ExternalUrlLauncher? onOpenUrl;
 
-  static const String appName = '运动打卡计时 · Timmer Flutter';
-  static const String appVersion = 'v1.2.0';
+  /// Optional controller for exposing in-app Android refresh-rate controls.
+  final TimerController? controller;
+
+  static const String appName = '运动打卡 · Timmer Flutter';
+  static const String appVersion = 'v1.3.0';
+  static const String appLogoAsset = 'assets/images/app_poster_logo.png';
   static const String githubName = '大鹏';
   static const String githubUsername = 'KongValley';
   static const String githubAvatarAsset = 'assets/images/github_avatar.jpg';
@@ -401,9 +409,21 @@ class AboutScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
 
+                    if (controller != null &&
+                        !kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android) ...[
+                      AnimatedEntrance(
+                        delay: const Duration(milliseconds: 100),
+                        child: _DisplayRefreshSettingsCard(
+                          controller: controller!,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+
                     // App info card
                     AnimatedEntrance(
-                      delay: const Duration(milliseconds: 120),
+                      delay: const Duration(milliseconds: 140),
                       child: Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -412,16 +432,14 @@ class AboutScreen extends StatelessWidget {
                           children: [
                             Row(
                               children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: colorScheme.primaryContainer,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Icon(
-                                    Icons.directions_run_rounded,
-                                    color: colorScheme.onPrimaryContainer,
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Image.asset(
+                                    appLogoAsset,
+                                    key: const Key('img_app_poster_logo'),
+                                    width: 56,
+                                    height: 56,
+                                    fit: BoxFit.cover,
                                   ),
                                 ),
                                 const SizedBox(width: 12),
@@ -483,6 +501,7 @@ class AboutScreen extends StatelessWidget {
                               children: [
                                 _TechBadge(label: 'Flutter'),
                                 _TechBadge(label: 'Material 3'),
+                                _TechBadge(label: '120Hz+ 高刷'),
                                 _TechBadge(label: 'Windows'),
                                 _TechBadge(label: 'Android'),
                               ],
@@ -632,6 +651,187 @@ class _LinkItemTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DisplayRefreshSettingsCard extends StatefulWidget {
+  const _DisplayRefreshSettingsCard({required this.controller});
+
+  final TimerController controller;
+
+  @override
+  State<_DisplayRefreshSettingsCard> createState() =>
+      _DisplayRefreshSettingsCardState();
+}
+
+class _DisplayRefreshSettingsCardState
+    extends State<_DisplayRefreshSettingsCard> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.refreshDisplayInfo();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) {
+        final mode = widget.controller.displayRefreshMode;
+        final info = widget.controller.displayRefreshInfo;
+        final maxHz = info.maxSupportedRefreshRate.round();
+        final targetHz = info.targetRefreshRate.round();
+        final supportedText = info.supportedRefreshRates
+            .map((r) => '${r.round()}Hz')
+            .join(' / ');
+
+        return Card(
+          key: const Key('card_display_refresh_settings'),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.speed_rounded,
+                      size: 20,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '屏幕刷新率（应用内设置）',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (maxHz > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: info.supportsHighRefresh
+                              ? colorScheme.primaryContainer
+                              : colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '面板最高 ${maxHz}Hz',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: info.supportsHighRefresh
+                                ? colorScheme.onPrimaryContainer
+                                : colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SegmentedButton<DisplayRefreshMode>(
+                    key: const Key('seg_refresh_mode'),
+                    style: SegmentedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    segments: const [
+                      ButtonSegment<DisplayRefreshMode>(
+                        value: DisplayRefreshMode.highest,
+                        label: Text(
+                          '120Hz+ 高刷',
+                          key: Key('btn_refresh_highest'),
+                        ),
+                      ),
+                      ButtonSegment<DisplayRefreshMode>(
+                        value: DisplayRefreshMode.adaptive,
+                        label: Text(
+                          '智能自适应',
+                          key: Key('btn_refresh_adaptive'),
+                        ),
+                      ),
+                      ButtonSegment<DisplayRefreshMode>(
+                        value: DisplayRefreshMode.standard,
+                        label: Text(
+                          '60Hz 节能',
+                          key: Key('btn_refresh_standard'),
+                        ),
+                      ),
+                    ],
+                    selected: {mode},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (selection) {
+                      widget.controller.setDisplayRefreshMode(selection.first);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  mode.description,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (supportedText.isNotEmpty || targetHz > 0)
+                        Text(
+                          [
+                            if (supportedText.isNotEmpty) '支持：$supportedText',
+                            if (targetHz > 0) '当前申请：${targetHz}Hz',
+                          ].join(' · '),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      if (supportedText.isNotEmpty || targetHz > 0)
+                        const SizedBox(height: 4),
+                      Text(
+                        '若澎湃OS 高刷列表显示「跟随应用内设置」，应用将按上述挡位向系统与 SurfaceFlinger 请求高刷新率；系统温控/静态省电时仍可能由系统调度降频。',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    key: const Key('btn_open_display_settings'),
+                    onPressed: widget.controller.openDisplaySettings,
+                    icon: const Icon(Icons.display_settings_outlined, size: 17),
+                    label: const Text('系统显示设置'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

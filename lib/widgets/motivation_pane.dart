@@ -364,6 +364,16 @@ class _MotivationPaneState extends State<MotivationPane> {
                           ? '${day.date.month}月${day.date.day}日 · ${DurationFormatter.formatHumanDuration(day.totalSeconds)}（${day.sessionCount} 次）'
                           : '${day.date.month}月${day.date.day}日 · 暂无打卡';
 
+                      final todayBorderColor = day.goalMet
+                          ? (isDark
+                                ? colorScheme.onSecondary.withValues(alpha: 0.5)
+                                : colorScheme.primaryContainer)
+                          : colorScheme.primary.withValues(alpha: 0.75);
+                      final effectiveTextColor =
+                          isToday && !day.hasWorkout
+                              ? colorScheme.primary
+                              : textColor;
+
                       return Tooltip(
                         message: tip,
                         child: AnimatedContainer(
@@ -374,20 +384,40 @@ class _MotivationPaneState extends State<MotivationPane> {
                             borderRadius: BorderRadius.circular(8),
                             border: isToday
                                 ? Border.all(
-                                    color: colorScheme.onSurface,
-                                    width: 1.8,
+                                    color: todayBorderColor,
+                                    width: 1.5,
                                   )
                                 : null,
                           ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            '${day.date.day}',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: textColor,
-                              fontWeight: isToday || day.hasWorkout
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Text(
+                                '${day.date.day}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: effectiveTextColor,
+                                  fontWeight: isToday || day.hasWorkout
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              if (isToday)
+                                Positioned(
+                                  bottom: 3,
+                                  child: Container(
+                                    width: 10,
+                                    height: 2.5,
+                                    decoration: BoxDecoration(
+                                      color: day.goalMet
+                                          ? heatmapGoalText.withValues(
+                                              alpha: 0.85,
+                                            )
+                                          : colorScheme.primary,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       );

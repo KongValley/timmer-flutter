@@ -342,14 +342,14 @@ class TimerPane extends StatelessWidget {
                 ),
               ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
 
               // Countdown ring card
               Card(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
-                    vertical: 16,
+                    vertical: 12,
                   ),
                   child: Column(
                     children: [
@@ -398,13 +398,13 @@ class TimerPane extends StatelessWidget {
                               : null,
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       AnimatedSize(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,
                         child: controller.isShuttleMode
                             ? Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.only(bottom: 6),
                                 child: _ShuttlePhaseStrip(
                                   steps: controller.shuttleSteps,
                                   currentStepIndex: controller.currentStepIndex,
@@ -439,7 +439,7 @@ class TimerPane extends StatelessWidget {
                             ? () => _pickCustomDuration(context)
                             : null,
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 8),
 
                       // Quick time extension while active
                       AnimatedSize(
@@ -452,7 +452,7 @@ class TimerPane extends StatelessWidget {
                                   key: ValueKey(
                                     'ext_chips_${controller.isShuttleMode}',
                                   ),
-                                  padding: const EdgeInsets.only(bottom: 16),
+                                  padding: const EdgeInsets.only(bottom: 8),
                                   child: Wrap(
                                     spacing: 8,
                                     runSpacing: 8,
@@ -665,7 +665,7 @@ class TimerPane extends StatelessWidget {
       case TimerRunState.running:
         return Wrap(
           spacing: 10,
-          runSpacing: 10,
+          runSpacing: 8,
           alignment: WrapAlignment.center,
           children: [
             FilledButton.icon(
@@ -674,7 +674,7 @@ class TimerPane extends StatelessWidget {
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 22,
-                  vertical: 14,
+                  vertical: 11,
                 ),
               ),
               icon: const Icon(Icons.pause_rounded),
@@ -687,7 +687,7 @@ class TimerPane extends StatelessWidget {
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
-                    vertical: 14,
+                    vertical: 11,
                   ),
                 ),
                 icon: const Icon(Icons.skip_next_rounded),
@@ -701,7 +701,7 @@ class TimerPane extends StatelessWidget {
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
-                  vertical: 14,
+                  vertical: 11,
                 ),
               ),
               icon: const Icon(Icons.check_rounded),
@@ -713,7 +713,7 @@ class TimerPane extends StatelessWidget {
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
-                  vertical: 14,
+                  vertical: 11,
                 ),
               ),
               icon: const Icon(Icons.refresh_rounded),
@@ -725,7 +725,7 @@ class TimerPane extends StatelessWidget {
       case TimerRunState.paused:
         return Wrap(
           spacing: 10,
-          runSpacing: 10,
+          runSpacing: 8,
           alignment: WrapAlignment.center,
           children: [
             FilledButton.icon(
@@ -734,7 +734,7 @@ class TimerPane extends StatelessWidget {
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 22,
-                  vertical: 14,
+                  vertical: 11,
                 ),
               ),
               icon: const Icon(Icons.play_arrow_rounded),
@@ -747,7 +747,7 @@ class TimerPane extends StatelessWidget {
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
-                    vertical: 14,
+                    vertical: 11,
                   ),
                 ),
                 icon: const Icon(Icons.skip_next_rounded),
@@ -761,7 +761,7 @@ class TimerPane extends StatelessWidget {
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
-                  vertical: 14,
+                  vertical: 11,
                 ),
               ),
               icon: const Icon(Icons.check_rounded),
@@ -773,7 +773,7 @@ class TimerPane extends StatelessWidget {
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
-                  vertical: 14,
+                  vertical: 11,
                 ),
               ),
               icon: const Icon(Icons.refresh_rounded),
@@ -993,7 +993,7 @@ class _ShuttlePhaseStrip extends StatelessWidget {
         onTap: canEdit ? onEdit : null,
         child: Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
@@ -1024,7 +1024,7 @@ class _ShuttlePhaseStrip extends StatelessWidget {
                     ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 5),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,

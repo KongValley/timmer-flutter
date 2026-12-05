@@ -7,6 +7,8 @@ import '../models/timer_preset.dart';
 import '../models/timer_record.dart';
 import '../models/timer_snapshot.dart';
 import '../models/workout_stats.dart';
+import '../services/display_refresh_service.dart';
+import '../services/hyper_island_service.dart';
 import '../services/timer_feedback_service.dart';
 import '../services/timer_storage_service.dart';
 import '../utils/duration_formatter.dart';
@@ -35,19 +37,32 @@ class TimerController extends ChangeNotifier {
   TimerController({
     required this._storage,
     TimerFeedbackService? feedbackService,
+    LiveIslandService? liveIslandService,
+    DisplayRefreshService? displayRefreshService,
     DateTime Function()? clock,
   }) : _feedback = feedbackService ?? PlatformTimerFeedbackService(),
+       _liveIsland = liveIslandService ?? MethodChannelLiveIslandService(),
+       _ownsLiveIsland = liveIslandService == null,
+       _displayRefresh =
+           displayRefreshService ?? MethodChannelDisplayRefreshService(),
        _now = clock ?? DateTime.now;
 
   static const int maxDurationSeconds = 23 * 3600 + 59 * 60 + 59;
 
   final TimerStorageService _storage;
   final TimerFeedbackService _feedback;
+  final LiveIslandService _liveIsland;
+  final bool _ownsLiveIsland;
+  final DisplayRefreshService _displayRefresh;
   final DateTime Function() _now;
 
   Timer? _ticker;
   int _idSequence = 0;
   bool _disposed = false;
+  StreamSubscription<LiveIslandAction>? _islandActionSub;
+  bool _hasPostedLiveIsland = false;
+  bool _requestedNotificationPermission = false;
+  int _lastIslandProgressBucket = -1;
 
   TimerRunState _state = TimerRunState.idle;
   String _title = 'HIIT 燃脂';
@@ -61,6 +76,10 @@ class TimerController extends ChangeNotifier {
   List<TimerRecord> _records = [];
   List<TimerPreset> _presets = TimerPreset.defaultPresets();
   bool _soundEnabled = true;
+  bool _hyperIslandEnabled = true;
+  LiveIslandCapabilities _islandCapabilities = const LiveIslandCapabilities();
+  DisplayRefreshMode _displayRefreshMode = DisplayRefreshMode.highest;
+  DisplayRefreshInfo _displayRefreshInfo = const DisplayRefreshInfo();
   ThemeMode _themeMode = ThemeMode.system;
   int _dailyGoalMinutes = 20;
 
@@ -112,6 +131,10 @@ class TimerController extends ChangeNotifier {
   List<TimerRecord> get records => List.unmodifiable(_records);
   List<TimerPreset> get presets => List.unmodifiable(_presets);
   bool get soundEnabled => _soundEnabled;
+  bool get hyperIslandEnabled => _hyperIslandEnabled;
+  LiveIslandCapabilities get islandCapabilities => _islandCapabilities;
+  DisplayRefreshMode get displayRefreshMode => _displayRefreshMode;
+  DisplayRefreshInfo get displayRefreshInfo => _displayRefreshInfo;
   ThemeMode get themeMode => _themeMode;
   int get dailyGoalMinutes => _dailyGoalMinutes;
   TimerRecord? get lastCompletedRecord => _lastCompletedRecord;
@@ -200,15 +223,27 @@ class TimerController extends ChangeNotifier {
       ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
     _presets = _storage.loadPresets();
     _soundEnabled = _storage.loadSoundEnabled();
+    _hyperIslandEnabled = _storage.loadHyperIslandEnabled();
+    _displayRefreshMode = _storage.loadDisplayRefreshMode();
     _themeMode = _storage.loadThemeMode();
     _dailyGoalMinutes = _storage.loadDailyGoalMinutes();
     _invalidateDerivedCaches();
+
+    _islandCapabilities = await _liveIsland.getCapabilities();
+    _displayRefreshInfo = await _displayRefresh.setRefreshMode(
+      _displayRefreshMode,
+    );
+    await _islandActionSub?.cancel();
+    _islandActionSub = _liveIsland.actions.listen(_handleIslandAction);
 
     final snapshot = _storage.loadSnapshot();
     if (snapshot != null) {
       await _restoreSnapshot(snapshot);
     }
     _safeNotifyListeners();
+    if (isRunning || isPaused) {
+      await _syncLiveIsland();
+    }
   }
 
   Future<void> _restoreSnapshot(TimerSnapshot snapshot) async {
@@ -533,6 +568,7 @@ class TimerController extends ChangeNotifier {
     await _feedback.stopCompletionAlert();
     await _feedback.triggerTapFeedback();
     await _persistSnapshot();
+    unawaited(_ensureNotificationPermissionAndSync());
   }
 
   Future<void> pause() async {
@@ -740,6 +776,7 @@ class TimerController extends ChangeNotifier {
     await _feedback.stopCompletionAlert();
     await _feedback.triggerTapFeedback();
     await _persistSnapshot();
+    unawaited(_ensureNotificationPermissionAndSync());
   }
 
   Future<void> startQuickRest({
@@ -781,6 +818,7 @@ class TimerController extends ChangeNotifier {
     await _feedback.stopCompletionAlert();
     await _feedback.triggerTapFeedback();
     await _persistSnapshot();
+    unawaited(_ensureNotificationPermissionAndSync());
   }
 
   void _restorePreRestWorkout() {
@@ -816,6 +854,10 @@ class TimerController extends ChangeNotifier {
       }
     } else {
       _safeNotifyListeners();
+      final bucket = (progress * 20).floor();
+      if (bucket != _lastIslandProgressBucket) {
+        await _syncLiveIsland();
+      }
     }
   }
 
@@ -1334,6 +1376,55 @@ class TimerController extends ChangeNotifier {
     await _storage.saveSoundEnabled(enabled);
   }
 
+  Future<void> setHyperIslandEnabled(bool enabled) async {
+    _hyperIslandEnabled = enabled;
+    _safeNotifyListeners();
+    await _storage.saveHyperIslandEnabled(enabled);
+    if (enabled && !_islandCapabilities.hasPostNotificationsPermission) {
+      await requestLiveIslandPermission();
+    }
+    await _syncLiveIsland();
+  }
+
+  Future<bool> requestLiveIslandPermission() async {
+    _requestedNotificationPermission = true;
+    final granted = await _liveIsland.requestNotificationPermission();
+    _islandCapabilities = await _liveIsland.getCapabilities();
+    _safeNotifyListeners();
+    if (granted && (isRunning || isPaused)) {
+      await _syncLiveIsland();
+    }
+    return granted;
+  }
+
+  Future<LiveIslandCapabilities> refreshLiveIslandCapabilities() async {
+    _islandCapabilities = await _liveIsland.getCapabilities();
+    _safeNotifyListeners();
+    return _islandCapabilities;
+  }
+
+  Future<void> openLiveIslandSettings() async {
+    await _liveIsland.openNotificationSettings();
+  }
+
+  Future<void> setDisplayRefreshMode(DisplayRefreshMode mode) async {
+    _displayRefreshMode = mode;
+    _safeNotifyListeners();
+    await _storage.saveDisplayRefreshMode(mode);
+    _displayRefreshInfo = await _displayRefresh.setRefreshMode(mode);
+    _safeNotifyListeners();
+  }
+
+  Future<DisplayRefreshInfo> refreshDisplayInfo() async {
+    _displayRefreshInfo = await _displayRefresh.getDisplayInfo();
+    _safeNotifyListeners();
+    return _displayRefreshInfo;
+  }
+
+  Future<void> openDisplaySettings() async {
+    await _displayRefresh.openDisplaySettings();
+  }
+
   Future<void> cycleThemeMode() async {
     final next = switch (_themeMode) {
       ThemeMode.system => ThemeMode.light,
@@ -1464,6 +1555,89 @@ class TimerController extends ChangeNotifier {
         accumulatedElapsedMs: _accumulatedElapsedMs,
       ),
     );
+    await _syncLiveIsland();
+  }
+
+  Future<void> _ensureNotificationPermissionAndSync() async {
+    if (_disposed || !_hyperIslandEnabled) return;
+    if (_requestedNotificationPermission ||
+        _islandCapabilities.hasPostNotificationsPermission) {
+      return;
+    }
+    _requestedNotificationPermission = true;
+    final granted = await _liveIsland.requestNotificationPermission();
+    if (_disposed) return;
+    _islandCapabilities = await _liveIsland.getCapabilities();
+    _safeNotifyListeners();
+    if (granted && (isRunning || isPaused)) {
+      await _syncLiveIsland();
+    }
+  }
+
+  Future<void> _syncLiveIsland() async {
+    if (_disposed) return;
+    _lastIslandProgressBucket = (progress * 20).floor();
+    if (!_hyperIslandEnabled || isIdle) {
+      if (_hasPostedLiveIsland) {
+        _hasPostedLiveIsland = false;
+        await _liveIsland.cancel();
+      }
+      return;
+    }
+
+    final targetEpoch = isRunning && _remainingMs > 0
+        ? DateTime.now().millisecondsSinceEpoch + _remainingMs
+        : 0;
+    final nextStep = nextShuttleStep;
+    _hasPostedLiveIsland = !isCompleted;
+    await _liveIsland.syncState(
+      LiveIslandState(
+        enabled: _hyperIslandEnabled,
+        state: _state,
+        title: _title,
+        note: _note,
+        isShuttle: isShuttleMode,
+        isQuickRest: _isQuickRest,
+        canCompleteEarly: canCompleteEarly,
+        activePhaseTitle: currentShuttleStep?.title ?? '',
+        nextPhaseTitle: nextStep?.title ?? '',
+        nextPhaseDurationSeconds: nextStep?.durationSeconds ?? 0,
+        currentRound: _currentRound,
+        shuttleLoopCount: _shuttleLoopCount,
+        currentStepIndex: _currentStepIndex,
+        stepCount: _shuttleSteps.length,
+        stepDurationsSeconds: isShuttleMode
+            ? _shuttleSteps.map((s) => s.durationSeconds).toList(growable: false)
+            : const [],
+        plannedSeconds: _plannedSeconds,
+        remainingMs: _remainingMs,
+        targetEndEpochMs: targetEpoch,
+        totalElapsedSeconds: totalShuttleElapsedSeconds,
+        progress: progress,
+      ),
+    );
+    if (!_disposed && _islandCapabilities.isSupported) {
+      _islandCapabilities = await _liveIsland.getCapabilities();
+      _safeNotifyListeners();
+    }
+  }
+
+  void _handleIslandAction(LiveIslandAction action) {
+    if (_disposed) return;
+    switch (action) {
+      case LiveIslandAction.pause:
+        unawaited(pause());
+        break;
+      case LiveIslandAction.resume:
+        unawaited(resume());
+        break;
+      case LiveIslandAction.nextStep:
+        unawaited(skipToNextShuttleStep());
+        break;
+      case LiveIslandAction.finishEarly:
+        unawaited(completeEarly());
+        break;
+    }
   }
 
   String _generateId() {
@@ -1481,6 +1655,10 @@ class TimerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _stopTicker();
+    unawaited(_islandActionSub?.cancel());
+    if (_ownsLiveIsland) {
+      _liveIsland.dispose();
+    }
     super.dispose();
   }
 }
