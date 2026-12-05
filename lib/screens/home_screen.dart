@@ -30,7 +30,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final GlobalKey _navPillAnchorKey = GlobalKey();
   int _mobileTabIndex = 0;
   int _desktopRightTabIndex = 0;
-  late PageController _mobilePageController;
+  late final PageController _mobilePageController;
+  bool? _lastIsWide;
   int _mobileAnimationToken = 0;
   bool _isAnimatingMobileTab = false;
   bool _completionDialogOpen = false;
@@ -72,13 +73,18 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  PageController _ensureMobilePageController() {
-    if (!_mobilePageController.hasClients &&
-        _mobilePageController.initialPage != _mobileTabIndex) {
-      _mobilePageController.dispose();
-      _mobilePageController = PageController(initialPage: _mobileTabIndex);
+  void _syncMobilePagerOnLayoutTransition(bool isWide) {
+    final wasWide = _lastIsWide;
+    _lastIsWide = isWide;
+    if (wasWide == true && !isWide && _mobileTabIndex != 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_mobilePageController.hasClients) return;
+        final currentPage = _mobilePageController.page?.round();
+        if (currentPage != _mobileTabIndex) {
+          _mobilePageController.jumpToPage(_mobileTabIndex);
+        }
+      });
     }
-    return _mobilePageController;
   }
 
   Future<void> _selectMobileTab(int index) async {
@@ -283,6 +289,9 @@ class _HomeScreenState extends State<HomeScreen> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final isWide = constraints.maxWidth >= 900;
+            _syncMobilePagerOnLayoutTransition(isWide);
+            final navBarHeight =
+                Theme.of(context).navigationBarTheme.height ?? 80.0;
 
             return Scaffold(
               appBar: AppBar(
@@ -489,8 +498,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           onNotification: _handleMobileScrollEnd,
                           child: Builder(
                             builder: (context) {
-                              final pageController =
-                                  _ensureMobilePageController();
                               final pages = <Widget>[
                                 TimerPane(
                                   controller: controller,
@@ -504,13 +511,13 @@ class _HomeScreenState extends State<HomeScreen> {
                               ];
                               return PageView(
                                 key: const ValueKey('mobile_tab_page_view'),
-                                controller: pageController,
+                                controller: _mobilePageController,
                                 onPageChanged: _onMobilePageChanged,
                                 children: [
                                   for (var i = 0; i < pages.length; i++)
                                     KeepAlivePage(
                                       child: ParallaxScalePage(
-                                        pageController: pageController,
+                                        pageController: _mobilePageController,
                                         index: i,
                                         fallbackIndex: _mobileTabIndex,
                                         child: pages[i],
@@ -560,8 +567,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             selectedIndex: _mobileTabIndex,
                             destinationCount: navSpecs.length,
                             pillAnchorKey: _navPillAnchorKey,
+                            height: navBarHeight,
                             child: NavigationBar(
-                              height: 80,
+                              height: navBarHeight,
                               backgroundColor: Colors.transparent,
                               surfaceTintColor: Colors.transparent,
                               elevation: 0,
@@ -631,6 +639,7 @@ class _MiniRunningPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return InkWell(
+      key: const Key('btn_mini_running_pill'),
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
       child: Container(

@@ -101,6 +101,9 @@ class MainActivity : FlutterActivity() {
                 "getDisplayRefreshInfo" -> {
                     result.success(displayRefreshHelper?.getDisplayInfo(this) ?: emptyMap<String, Any?>())
                 }
+                "consumePendingAction" -> {
+                    result.success(TimerNotificationReceiver.consumePendingAction())
+                }
                 else -> result.notImplemented()
             }
         }

@@ -11,6 +11,8 @@ import 'package:timmer_flutter/services/timer_feedback_service.dart';
 import 'package:timmer_flutter/services/timer_storage_service.dart';
 import 'package:timmer_flutter/theme/app_theme.dart';
 import 'package:timmer_flutter/utils/app_snack_bar.dart';
+import 'package:timmer_flutter/widgets/countdown_ring.dart';
+import 'package:timmer_flutter/widgets/timer_pane.dart';
 
 class _SilentFeedbackService implements TimerFeedbackService {
   @override
@@ -26,6 +28,9 @@ class _SilentFeedbackService implements TimerFeedbackService {
 class _FakeWidgetLiveIslandService implements LiveIslandService {
   @override
   Stream<LiveIslandAction> get actions => const Stream.empty();
+
+  @override
+  Future<LiveIslandAction?> consumePendingAction() async => null;
 
   @override
   Future<void> cancel() async {}
@@ -1080,6 +1085,194 @@ void main() {
       // Release drag so it finishes settling cleanly.
       await gesture.up();
       await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'short duration CountdownRing sweeps monotonically and updates on pause extension',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var fakeNow = DateTime(2026, 12, 5, 15, 0, 0);
+      final controller = await buildController(clock: () => fakeNow);
+      addTearDown(controller.dispose);
+
+      await controller.setCustomDuration(const Duration(seconds: 3));
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('btn_start_timer')));
+      await tester.pump();
+
+      final paintFinder = find
+          .descendant(
+            of: find.byType(CountdownRing),
+            matching: find.byType(CustomPaint),
+          )
+          .first;
+      final renderedListenable =
+          (tester.widget<CustomPaint>(paintFinder).painter as dynamic)
+              .progressListenable;
+
+      var previous = renderedListenable.value as double;
+      expect(previous, closeTo(1.0, 1e-6));
+
+      for (var i = 0; i < 15; i++) {
+        fakeNow = fakeNow.add(const Duration(milliseconds: 100));
+        await controller.tick();
+        await tester.pump(const Duration(milliseconds: 100));
+        final current = renderedListenable.value as double;
+        expect(current, lessThanOrEqualTo(previous + 1e-6));
+        expect(current, greaterThanOrEqualTo(0.0));
+        previous = current;
+      }
+
+      // Pause and add 1 minute: paused progress should visibly update on the ring.
+      await tester.tap(find.byKey(const Key('btn_pause_timer')));
+      await tester.pumpAndSettle();
+      final pausedProgress = renderedListenable.value as double;
+
+      await tester.ensureVisible(find.text('1 分钟'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1 分钟'));
+      await tester.pumpAndSettle();
+      expect((renderedListenable.value as double), greaterThan(pausedProgress + 0.3));
+
+      await tester.ensureVisible(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'programmatic tab jumps, KeepAlivePage scroll preservation, and interrupted nav animation stay in sync',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var fakeNow = DateTime(2026, 12, 5, 15, 30, 0);
+      final controller = await buildController(clock: () => fakeNow);
+      addTearDown(controller.dispose);
+
+      // Seed one completed record cleanly before pumping UI.
+      await controller.setCustomDuration(
+        const Duration(seconds: 10),
+        customTitle: '热身冲刺',
+      );
+      await controller.start();
+      fakeNow = fakeNow.add(const Duration(seconds: 10));
+      await controller.tick();
+      controller.acknowledgeCompletion();
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      // Scroll TimerPane down vertically and confirm offset is preserved across swipes.
+      final timerScrollFinder = find.descendant(
+        of: find.byType(TimerPane),
+        matching: find.byWidgetPredicate(
+          (w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical,
+        ),
+      );
+      await tester.drag(timerScrollFinder, const Offset(0, -140));
+      await tester.pumpAndSettle();
+      final initialScrollOffset =
+          tester.state<ScrollableState>(find.descendant(
+            of: timerScrollFinder,
+            matching: find.byType(Scrollable),
+          )).position.pixels;
+      expect(initialScrollOffset, greaterThan(40.0));
+
+      // Scroll back up so daily_checkin_banner is visible, verify KeepAlive across swipes.
+      await tester.drag(timerScrollFinder, const Offset(0, -40));
+      await tester.pumpAndSettle();
+      final savedScrollOffset =
+          tester.state<ScrollableState>(find.descendant(
+            of: timerScrollFinder,
+            matching: find.byType(Scrollable),
+          )).position.pixels;
+      final pagerFinder = find.byKey(const ValueKey('mobile_tab_page_view'));
+      await tester.fling(pagerFinder, const Offset(-260, 0), 1000);
+      await tester.pumpAndSettle();
+      await tester.fling(pagerFinder, const Offset(260, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(find.descendant(
+          of: timerScrollFinder,
+          matching: find.byType(Scrollable),
+        )).position.pixels,
+        closeTo(savedScrollOffset, 1.0),
+      );
+
+      // Jump back to top, then test daily_checkin_banner -> 打卡 (1).
+      await tester.ensureVisible(find.byKey(const Key('daily_checkin_banner')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('daily_checkin_banner')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1,
+      );
+
+      // Start timer cleanly via AppBar mini running pill after jumping via Records replay.
+      await tester.fling(pagerFinder, const Offset(-260, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        2,
+      );
+      await tester.tap(find.byTooltip('再计一次').first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        0,
+      );
+
+      // Start timer, swipe to tab 1, then tap AppBar mini running pill -> returns to tab 0.
+      await tester.ensureVisible(find.byKey(const Key('btn_start_timer')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_start_timer')));
+      await tester.pump();
+      await tester.fling(pagerFinder, const Offset(-260, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('btn_mini_running_pill')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn_mini_running_pill')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        0,
+      );
+      await tester.ensureVisible(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+
+      // Interrupt programmatic 0 -> 2 jump mid-flight (~page 1.1) and settle onto tab 1.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('记录'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      final dragBack = await tester.startGesture(const Offset(80, 620));
+      await dragBack.moveBy(const Offset(24, 0));
+      await tester.pump();
+      await dragBack.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await dragBack.up();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1,
+      );
     },
   );
 }

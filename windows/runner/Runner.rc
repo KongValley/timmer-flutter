@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.timmer" "\0"
-            VALUE "FileDescription", "timmer_flutter" "\0"
+            VALUE "CompanyName", "com.kongvalley" "\0"
+            VALUE "FileDescription", "Sport Check-In (Timmer Flutter)" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "timmer_flutter" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.timmer. All rights reserved." "\0"
+            VALUE "InternalName", "sportcheckin" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 KongValley. All rights reserved." "\0"
             VALUE "OriginalFilename", "timmer_flutter.exe" "\0"
-            VALUE "ProductName", "timmer_flutter" "\0"
+            VALUE "ProductName", "Sport Check-In" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

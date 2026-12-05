@@ -18,7 +18,21 @@ class TimerNotificationReceiver : BroadcastReceiver() {
             else -> null
         } ?: return
 
-        actionListener?.invoke(mappedAction)
+        val listener = actionListener
+        if (listener != null) {
+            listener.invoke(mappedAction)
+            return
+        }
+
+        synchronized(pendingLock) {
+            pendingAction = mappedAction
+        }
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        runCatching { context.startActivity(launchIntent) }
     }
 
     companion object {
@@ -27,7 +41,18 @@ class TimerNotificationReceiver : BroadcastReceiver() {
         const val ACTION_NEXT_STEP = "com.kongvalley.sportcheckin.ACTION_TIMER_NEXT_STEP"
         const val ACTION_FINISH = "com.kongvalley.sportcheckin.ACTION_TIMER_FINISH"
 
+        private val pendingLock = Any()
+
+        @Volatile
+        private var pendingAction: String? = null
+
         @Volatile
         var actionListener: ((String) -> Unit)? = null
+
+        fun consumePendingAction(): String? = synchronized(pendingLock) {
+            val next = pendingAction
+            pendingAction = null
+            next
+        }
     }
 }

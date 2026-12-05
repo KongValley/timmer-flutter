@@ -24,7 +24,7 @@ class AboutScreen extends StatelessWidget {
   final TimerController? controller;
 
   static const String appName = '运动打卡 · Timmer Flutter';
-  static const String appVersion = 'v1.4.0';
+  static const String appVersion = 'v1.4.1';
   static const String appLogoAsset = 'assets/images/app_poster_logo.png';
   static const String githubName = '大鹏';
   static const String githubUsername = 'KongValley';

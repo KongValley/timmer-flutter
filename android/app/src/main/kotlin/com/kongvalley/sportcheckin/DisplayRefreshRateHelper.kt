@@ -64,6 +64,9 @@ class DisplayRefreshRateHelper(private val context: Context) {
     fun detach() {
         displayListener?.let { displayManager?.unregisterDisplayListener(it) }
         displayListener = null
+        surfaceCallbacks.forEach { (surfaceView, callback) ->
+            surfaceView.holder.removeCallback(callback)
+        }
         surfaceCallbacks.clear()
         attachedActivity = null
     }

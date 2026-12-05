@@ -511,7 +511,7 @@ class SlidingNavPillBar extends StatefulWidget {
     required this.destinationCount,
     required this.pillAnchorKey,
     required this.child,
-    this.height = 80.0,
+    this.height,
     this.backgroundColor,
     this.borderColor,
     this.indicatorColor,
@@ -523,7 +523,7 @@ class SlidingNavPillBar extends StatefulWidget {
   final int destinationCount;
   final GlobalKey pillAnchorKey;
   final Widget child;
-  final double height;
+  final double? height;
   final Color? backgroundColor;
   final Color? borderColor;
   final Color? indicatorColor;
@@ -536,6 +536,8 @@ class SlidingNavPillBar extends StatefulWidget {
 class _SlidingNavPillBarState extends State<SlidingNavPillBar> {
   final GlobalKey _stackKey = GlobalKey();
   double _pillTop = 13.5;
+  double? _lastMeasuredWidth;
+  bool _measureScheduled = false;
 
   @override
   void initState() {
@@ -553,13 +555,17 @@ class _SlidingNavPillBarState extends State<SlidingNavPillBar> {
   void didUpdateWidget(covariant SlidingNavPillBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.height != widget.height ||
-        oldWidget.destinationCount != widget.destinationCount) {
+        oldWidget.destinationCount != widget.destinationCount ||
+        oldWidget.selectedIndex != widget.selectedIndex) {
       _schedulePillMeasure();
     }
   }
 
   void _schedulePillMeasure() {
+    if (_measureScheduled) return;
+    _measureScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
       if (!mounted) return;
       final stackBox =
           _stackKey.currentContext?.findRenderObject() as RenderBox?;
@@ -609,6 +615,7 @@ class _SlidingNavPillBarState extends State<SlidingNavPillBar> {
     final effectiveBorder =
         widget.borderColor ??
         theme.colorScheme.outlineVariant.withValues(alpha: 0.45);
+    final effectiveHeight = widget.height ?? navTheme.height ?? 80.0;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -620,7 +627,7 @@ class _SlidingNavPillBarState extends State<SlidingNavPillBar> {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: widget.height,
+          height: effectiveHeight,
           child: Stack(
             key: _stackKey,
             children: [
@@ -628,6 +635,10 @@ class _SlidingNavPillBarState extends State<SlidingNavPillBar> {
                 child: IgnorePointer(
                   child: LayoutBuilder(
                     builder: (context, constraints) {
+                      if (_lastMeasuredWidth != constraints.maxWidth) {
+                        _lastMeasuredWidth = constraints.maxWidth;
+                        _schedulePillMeasure();
+                      }
                       final count = math.max(1, widget.destinationCount);
                       final slotWidth = constraints.maxWidth / count;
                       return AnimatedBuilder(

@@ -438,6 +438,34 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
     _progressController.forward(from: 0.0);
   }
 
+  ({double to, Duration duration, double backwardTolerance})
+  _computeRunningSweep(double current, double target) {
+    final planned = widget.plannedSeconds;
+    final leadSeconds = math.min(0.26, math.max(0.12, planned * 0.14));
+    final desiredStep = leadSeconds / planned;
+    final backwardTolerance = math.max(0.005, desiredStep * 1.15);
+    final rawLookAhead = target - desiredStep;
+    if (rawLookAhead <= 0.0) {
+      final remainingSec = (current * planned).clamp(0.016, 0.26);
+      return (
+        to: 0.0,
+        duration: Duration(
+          milliseconds: math.max(16, (remainingSec * 1000).round()),
+        ),
+        backwardTolerance: backwardTolerance,
+      );
+    }
+    final clampedTo = math.min(current, rawLookAhead).clamp(0.0, 1.0);
+    final actualSec = ((current - clampedTo) * planned).clamp(0.016, 0.26);
+    return (
+      to: clampedTo,
+      duration: Duration(
+        milliseconds: math.max(16, (actualSec * 1000).round()),
+      ),
+      backwardTolerance: backwardTolerance,
+    );
+  }
+
   void _startContinuousSweep(double target) {
     _lastInputTarget = target;
     if (!widget.isRunning || widget.plannedSeconds <= 0) {
@@ -445,11 +473,11 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
       return;
     }
     final current = _renderedProgress.value;
-    final lookAhead = (target - 0.26 / widget.plannedSeconds).clamp(0.0, 1.0);
+    final sweep = _computeRunningSweep(current, target);
     _animateProgress(
       from: current,
-      to: math.min(current, lookAhead),
-      duration: const Duration(milliseconds: 260),
+      to: sweep.to,
+      duration: sweep.duration,
       curve: Curves.linear,
     );
   }
@@ -463,8 +491,9 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
     final current = _renderedProgress.value;
     if (widget.isRunning && widget.plannedSeconds > 0 && !forceUpdate) {
       // Countdown progress moves monotonically downward from 1.0 -> 0.0.
+      final sweep = _computeRunningSweep(current, target);
       final delta = current - target;
-      if (delta < -0.005 || delta > 0.05) {
+      if (delta < -sweep.backwardTolerance || delta > 0.05) {
         _animateProgress(
           from: current,
           to: target,
@@ -473,11 +502,10 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
         );
         return;
       }
-      final lookAhead = (target - 0.26 / widget.plannedSeconds).clamp(0.0, 1.0);
       _animateProgress(
         from: current,
-        to: math.min(current, lookAhead),
-        duration: const Duration(milliseconds: 260),
+        to: sweep.to,
+        duration: sweep.duration,
         curve: Curves.linear,
       );
       return;
@@ -485,7 +513,7 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
 
     if (widget.isPaused &&
         !forceUpdate &&
-        (target - current).abs() < 0.05) {
+        (target - current).abs() < 1e-4) {
       _progressController.stop();
       return;
     }

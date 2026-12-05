@@ -38,6 +38,7 @@ class FakeLiveIslandService implements LiveIslandService {
   final StreamController<LiveIslandAction> _actions =
       StreamController<LiveIslandAction>.broadcast();
   final List<LiveIslandState> syncedStates = [];
+  LiveIslandAction? pendingActionOnBoot;
   int cancelCount = 0;
   int requestPermissionCount = 0;
   int openSettingsCount = 0;
@@ -85,6 +86,13 @@ class FakeLiveIslandService implements LiveIslandService {
       hasPostNotificationsPermission: permissionGranted,
     );
     return permissionGranted;
+  }
+
+  @override
+  Future<LiveIslandAction?> consumePendingAction() async {
+    final next = pendingActionOnBoot;
+    pendingActionOnBoot = null;
+    return next;
   }
 
   @override
@@ -781,6 +789,45 @@ void main() {
       // State transition (pause / completion) must increment structureVersion.
       await controller.pause();
       expect(controller.structureVersion, greaterThan(runningVersion));
+    },
+  );
+
+  test(
+    'consumes buffered pending HyperIsland action after snapshot restore',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await TimerStorageService.create();
+      var currentTime = DateTime(2026, 12, 5, 15, 0, 0);
+
+      final firstIsland = FakeLiveIslandService();
+      final firstController = TimerController(
+        storage: storage,
+        feedbackService: FakeFeedbackService(),
+        liveIslandService: firstIsland,
+        displayRefreshService: _FakeDisplayRefreshService(),
+        clock: () => currentTime,
+      );
+      await firstController.initialize();
+      await firstController.start();
+      firstController.dispose();
+
+      // Simulate notification action arriving while Activity was recreated.
+      final bootIsland = FakeLiveIslandService()
+        ..pendingActionOnBoot = LiveIslandAction.pause;
+      final restoredController = TimerController(
+        storage: storage,
+        feedbackService: FakeFeedbackService(),
+        liveIslandService: bootIsland,
+        displayRefreshService: _FakeDisplayRefreshService(),
+        clock: () => currentTime.add(const Duration(seconds: 5)),
+      );
+      addTearDown(restoredController.dispose);
+
+      await restoredController.initialize();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(restoredController.isPaused, isTrue);
+      expect(bootIsland.pendingActionOnBoot, isNull);
     },
   );
 }

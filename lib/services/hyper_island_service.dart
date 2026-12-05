@@ -154,6 +154,7 @@ abstract class LiveIslandService {
   Future<bool> requestNotificationPermission();
   Future<void> openNotificationSettings();
   Future<void> syncState(LiveIslandState state);
+  Future<LiveIslandAction?> consumePendingAction();
   Future<void> cancel();
   void dispose();
 }
@@ -239,6 +240,18 @@ class MethodChannelLiveIslandService implements LiveIslandService {
     try {
       await _channel.invokeMethod<Object?>('syncTimer', state.toMap());
     } catch (_) {}
+  }
+
+  @override
+  Future<LiveIslandAction?> consumePendingAction() async {
+    if (!_isAndroid) return null;
+    _ensureMethodCallHandler();
+    try {
+      final raw = await _channel.invokeMethod<String?>('consumePendingAction');
+      return LiveIslandAction.fromWireName(raw);
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

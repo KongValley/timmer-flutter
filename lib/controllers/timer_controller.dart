@@ -257,6 +257,10 @@ class TimerController extends ChangeNotifier {
     if (isRunning || isPaused) {
       await _syncLiveIsland();
     }
+    final pendingAction = await _liveIsland.consumePendingAction();
+    if (!_disposed && pendingAction != null) {
+      _handleIslandAction(pendingAction);
+    }
   }
 
   Future<void> _restoreSnapshot(TimerSnapshot snapshot) async {
