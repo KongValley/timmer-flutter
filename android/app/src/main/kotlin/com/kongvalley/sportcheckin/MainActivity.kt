@@ -1,4 +1,4 @@
-package com.timmer.timmer_flutter
+package com.kongvalley.sportcheckin
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -47,7 +47,7 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "com.timmer.timmer_flutter/alert",
+            "com.kongvalley.sportcheckin/alert",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "playAlert" -> {
@@ -67,7 +67,7 @@ class MainActivity : FlutterActivity() {
 
         val islandChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "com.timmer.timmer_flutter/live_island",
+            "com.kongvalley.sportcheckin/live_island",
         )
         liveIslandChannel = islandChannel
 
@@ -107,7 +107,7 @@ class MainActivity : FlutterActivity() {
 
         val refreshChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "com.timmer.timmer_flutter/display",
+            "com.kongvalley.sportcheckin/display",
         )
         displayChannel = refreshChannel
         refreshChannel.setMethodCallHandler { call, result ->

@@ -59,16 +59,21 @@ class _FakeWidgetLiveIslandService implements LiveIslandService {
 }
 
 class _FakeWidgetDisplayRefreshService implements DisplayRefreshService {
+  _FakeWidgetDisplayRefreshService({this.simulateSystemCap = false});
+
+  final bool simulateSystemCap;
   DisplayRefreshMode _mode = DisplayRefreshMode.highest;
 
   @override
   Future<DisplayRefreshInfo> getDisplayInfo() async {
+    final target = _mode == DisplayRefreshMode.standard ? 60.0 : 120.0;
+    final actual = simulateSystemCap ? 60.0 : target;
     return DisplayRefreshInfo(
       mode: _mode,
-      currentRefreshRate: _mode == DisplayRefreshMode.standard ? 60 : 120,
-      targetRefreshRate: _mode == DisplayRefreshMode.standard ? 60 : 120,
+      currentRefreshRate: actual,
+      targetRefreshRate: target,
       maxSupportedRefreshRate: 120,
-      activeModeId: _mode == DisplayRefreshMode.standard ? 1 : 2,
+      activeModeId: actual >= 119 ? 2 : 1,
       preferredModeId: _mode == DisplayRefreshMode.standard ? 1 : 2,
       supportedRefreshRates: const [60, 90, 120],
     );
@@ -858,6 +863,223 @@ void main() {
       await tester.tap(find.byKey(const Key('btn_refresh_highest')));
       await tester.pumpAndSettle();
       expect(controller.displayRefreshMode, DisplayRefreshMode.highest);
+    },
+  );
+
+  testWidgets(
+    'countdown ticks update ring and finish button cleanly and about screen reports system Hz cap',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(400, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var fakeNow = DateTime(2026, 12, 5, 14, 0, 0);
+      final controller = await buildController(
+        clock: () => fakeNow,
+        displayRefreshService: _FakeWidgetDisplayRefreshService(
+          simulateSystemCap: true,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.setCustomDuration(const Duration(seconds: 10));
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('btn_start_timer')));
+      await tester.pump();
+      expect(find.text('00:10'), findsOneWidget);
+
+      // Sub-second tick advances progress without breaking layout or finish state.
+      fakeNow = fakeNow.add(const Duration(milliseconds: 250));
+      await controller.tick();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('00:10'), findsOneWidget);
+
+      // Crossing 1s updates digits cleanly and enables finish-early button.
+      fakeNow = fakeNow.add(const Duration(milliseconds: 850));
+      await controller.tick();
+      await tester.pumpAndSettle();
+      expect(find.text('00:09'), findsOneWidget);
+      final finishButton = tester.widget<ButtonStyleButton>(
+        find.byKey(const Key('btn_finish_early')),
+      );
+      expect(finishButton.onPressed, isNotNull);
+
+      await tester.ensureVisible(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_reset_timer')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('btn_open_about')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('当前申请：120Hz · 屏幕实际：60Hz'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('游戏加速/云控锁帧'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'mobile pages switch smoothly via left/right swipe, keep state, and jump cleanly from NavigationBar',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(400, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final controller = await buildController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      final pagerFinder = find.byKey(const ValueKey('mobile_tab_page_view'));
+      expect(pagerFinder, findsOneWidget);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        0,
+      );
+      expect(
+        find.byKey(const Key('btn_start_timer')).hitTestable(),
+        findsOneWidget,
+      );
+
+      // Swipe left: 运动 (0) -> 打卡 (1).
+      await tester.fling(pagerFinder, const Offset(-260, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1,
+      );
+      expect(find.text('近 28 天打卡日历').hitTestable(), findsOneWidget);
+
+      // Swipe left: 打卡 (1) -> 记录 (2).
+      await tester.fling(pagerFinder, const Offset(-260, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        2,
+      );
+      final searchFieldFinder = find.widgetWithText(
+        TextField,
+        '搜索计时名称或备注...',
+      );
+      expect(searchFieldFinder.hitTestable(), findsOneWidget);
+
+      // Mutate state in RecordsPane so KeepAlivePage preservation is verified.
+      await tester.enterText(searchFieldFinder, '深蹲');
+      await tester.pumpAndSettle();
+
+      // Swipe right: 记录 (2) -> 打卡 (1) -> 运动 (0).
+      await tester.fling(pagerFinder, const Offset(260, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1,
+      );
+
+      await tester.fling(pagerFinder, const Offset(260, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        0,
+      );
+      expect(
+        find.byKey(const Key('btn_start_timer')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(searchFieldFinder.hitTestable(), findsNothing);
+
+      // Tap NavigationBar 记录 (2) from 运动 (0): should not flash index 1 mid-flight.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('记录'),
+        ),
+      );
+      final observedIndices = <int>{};
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        observedIndices.add(
+          tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        );
+      }
+      await tester.pumpAndSettle();
+
+      expect(observedIndices, equals({2}));
+      expect(find.byType(TextField).hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        '深蹲',
+      );
+    },
+  );
+
+  testWidgets(
+    'bottom navigation bar animates sliding pill, velocity stretch, icon bounce, and tracks page drags',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final controller = await buildController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(TimmerApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      final pillFinder = find.byKey(const Key('sliding_nav_pill'));
+      final accentFinder = find.byKey(const Key('sliding_nav_bar_accent'));
+      expect(pillFinder, findsOneWidget);
+      expect(accentFinder, findsOneWidget);
+
+      final initialPill = tester.getRect(pillFinder);
+      final initialAccent = tester.getRect(accentFinder);
+      expect(initialPill.center.dx, closeTo(65.0, 2.0));
+      expect(initialPill.width, closeTo(64.0, 0.5));
+      expect(initialAccent.center.dx, closeTo(65.0, 2.0));
+
+      // Tap tab 2 (记录) from tab 0 (运动) and sample mid-flight transition.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('记录'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+
+      final midPill = tester.getRect(pillFinder);
+      final midAccent = tester.getRect(accentFinder);
+      expect(midPill.center.dx, greaterThan(initialPill.center.dx + 30.0));
+      expect(midPill.center.dx, lessThan(325.0 - 20.0));
+      expect(midPill.width, greaterThan(64.5));
+      expect(midAccent.center.dx, greaterThan(initialAccent.center.dx + 30.0));
+
+      await tester.pumpAndSettle();
+      final endPill = tester.getRect(pillFinder);
+      final endAccent = tester.getRect(accentFinder);
+      expect(endPill.center.dx, closeTo(325.0, 2.0));
+      expect(endPill.width, closeTo(64.0, 0.5));
+      expect(endAccent.center.dx, closeTo(325.0, 2.0));
+
+      // Drag page right partially from 记录 (2) toward 打卡 (1) and confirm pill follows finger.
+      final gesture = await tester.startGesture(const Offset(80, 620));
+      await gesture.moveBy(const Offset(24, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(160, 0));
+      await tester.pump();
+      final draggedPill = tester.getRect(pillFinder);
+      expect(draggedPill.center.dx, lessThan(endPill.center.dx - 20.0));
+      expect(draggedPill.center.dx, greaterThan(130.0));
+
+      // Release drag so it finishes settling cleanly.
+      await gesture.up();
+      await tester.pumpAndSettle();
     },
   );
 }

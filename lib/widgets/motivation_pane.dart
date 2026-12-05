@@ -24,6 +24,14 @@ class _MotivationPaneState extends State<MotivationPane> {
 
   @override
   Widget build(BuildContext context) {
+    return SelectedListenableBuilder<int>(
+      listenable: widget.controller,
+      selector: () => widget.controller.structureVersion,
+      builder: (context, _, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
@@ -332,96 +340,19 @@ class _MotivationPaneState extends State<MotivationPane> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 7,
-                          mainAxisSpacing: 6,
-                          crossAxisSpacing: 6,
-                          childAspectRatio: 1.25,
-                        ),
-                    itemCount: summary.recent28Days.length,
-                    itemBuilder: (context, index) {
-                      final day = summary.recent28Days[index];
-                      final isToday = index == summary.recent28Days.length - 1;
-                      final Color tileColor;
-                      final Color textColor;
-
-                      if (day.goalMet) {
-                        tileColor = heatmapGoalBg;
-                        textColor = heatmapGoalText;
-                      } else if (day.hasWorkout) {
-                        tileColor = heatmapActiveBg;
-                        textColor = heatmapActiveText;
-                      } else {
-                        tileColor = heatmapRestBg;
-                        textColor = heatmapRestText;
-                      }
-
-                      final tip = day.hasWorkout
-                          ? '${day.date.month}月${day.date.day}日 · ${DurationFormatter.formatHumanDuration(day.totalSeconds)}（${day.sessionCount} 次）'
-                          : '${day.date.month}月${day.date.day}日 · 暂无打卡';
-
-                      final todayBorderColor = day.goalMet
-                          ? (isDark
-                                ? colorScheme.onSecondary.withValues(alpha: 0.5)
-                                : colorScheme.primaryContainer)
-                          : colorScheme.primary.withValues(alpha: 0.75);
-                      final effectiveTextColor =
-                          isToday && !day.hasWorkout
-                              ? colorScheme.primary
-                              : textColor;
-
-                      return Tooltip(
-                        message: tip,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
-                          decoration: BoxDecoration(
-                            color: tileColor,
-                            borderRadius: BorderRadius.circular(8),
-                            border: isToday
-                                ? Border.all(
-                                    color: todayBorderColor,
-                                    width: 1.5,
-                                  )
-                                : null,
-                          ),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              Text(
-                                '${day.date.day}',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: effectiveTextColor,
-                                  fontWeight: isToday || day.hasWorkout
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                              if (isToday)
-                                Positioned(
-                                  bottom: 3,
-                                  child: Container(
-                                    width: 10,
-                                    height: 2.5,
-                                    decoration: BoxDecoration(
-                                      color: day.goalMet
-                                          ? heatmapGoalText.withValues(
-                                              alpha: 0.85,
-                                            )
-                                          : colorScheme.primary,
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
+                  RepaintBoundary(
+                    child: _HeatmapCalendarGrid(
+                      days: summary.recent28Days,
+                      theme: theme,
+                      colorScheme: colorScheme,
+                      isDark: isDark,
+                      heatmapRestBg: heatmapRestBg,
+                      heatmapRestText: heatmapRestText,
+                      heatmapActiveBg: heatmapActiveBg,
+                      heatmapActiveText: heatmapActiveText,
+                      heatmapGoalBg: heatmapGoalBg,
+                      heatmapGoalText: heatmapGoalText,
+                    ),
                   ),
                 ],
               ),
@@ -477,6 +408,137 @@ class _MotivationPaneState extends State<MotivationPane> {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HeatmapCalendarGrid extends StatelessWidget {
+  const _HeatmapCalendarGrid({
+    required this.days,
+    required this.theme,
+    required this.colorScheme,
+    required this.isDark,
+    required this.heatmapRestBg,
+    required this.heatmapRestText,
+    required this.heatmapActiveBg,
+    required this.heatmapActiveText,
+    required this.heatmapGoalBg,
+    required this.heatmapGoalText,
+  });
+
+  final List<DailyCheckinDay> days;
+  final ThemeData theme;
+  final ColorScheme colorScheme;
+  final bool isDark;
+  final Color heatmapRestBg;
+  final Color heatmapRestText;
+  final Color heatmapActiveBg;
+  final Color heatmapActiveText;
+  final Color heatmapGoalBg;
+  final Color heatmapGoalText;
+
+  @override
+  Widget build(BuildContext context) {
+    const columns = 7;
+    final rowCount = (days.length / columns).ceil();
+
+    return Column(
+      children: List<Widget>.generate(rowCount, (row) {
+        return Padding(
+          padding: EdgeInsets.only(bottom: row < rowCount - 1 ? 6 : 0),
+          child: Row(
+            children: List<Widget>.generate(columns, (col) {
+              final index = row * columns + col;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: col < columns - 1 ? 6 : 0),
+                  child: index < days.length
+                      ? _buildTile(index)
+                      : const SizedBox.shrink(),
+                ),
+              );
+            }),
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _buildTile(int index) {
+    final day = days[index];
+    final isToday = index == days.length - 1;
+    final Color tileColor;
+    final Color textColor;
+
+    if (day.goalMet) {
+      tileColor = heatmapGoalBg;
+      textColor = heatmapGoalText;
+    } else if (day.hasWorkout) {
+      tileColor = heatmapActiveBg;
+      textColor = heatmapActiveText;
+    } else {
+      tileColor = heatmapRestBg;
+      textColor = heatmapRestText;
+    }
+
+    final tip = day.hasWorkout
+        ? '${day.date.month}月${day.date.day}日 · ${DurationFormatter.formatHumanDuration(day.totalSeconds)}（${day.sessionCount} 次）'
+        : '${day.date.month}月${day.date.day}日 · 暂无打卡';
+
+    final todayBorderColor = day.goalMet
+        ? (isDark
+              ? colorScheme.onSecondary.withValues(alpha: 0.5)
+              : colorScheme.primaryContainer)
+        : colorScheme.primary.withValues(alpha: 0.75);
+    final effectiveTextColor = isToday && !day.hasWorkout
+        ? colorScheme.primary
+        : textColor;
+
+    return Tooltip(
+      message: tip,
+      child: AspectRatio(
+        aspectRatio: 1.25,
+        child: Container(
+          decoration: BoxDecoration(
+            color: tileColor,
+            borderRadius: BorderRadius.circular(8),
+            border: isToday
+                ? Border.all(
+                    color: todayBorderColor,
+                    width: 1.5,
+                  )
+                : null,
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Text(
+                '${day.date.day}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: effectiveTextColor,
+                  fontWeight: isToday || day.hasWorkout
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                ),
+              ),
+              if (isToday)
+                Positioned(
+                  bottom: 3,
+                  child: Container(
+                    width: 10,
+                    height: 2.5,
+                    decoration: BoxDecoration(
+                      color: day.goalMet
+                          ? heatmapGoalText.withValues(alpha: 0.85)
+                          : colorScheme.primary,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

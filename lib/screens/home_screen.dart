@@ -27,8 +27,12 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  final GlobalKey _navPillAnchorKey = GlobalKey();
   int _mobileTabIndex = 0;
   int _desktopRightTabIndex = 0;
+  late PageController _mobilePageController;
+  int _mobileAnimationToken = 0;
+  bool _isAnimatingMobileTab = false;
   bool _completionDialogOpen = false;
   String? _lastShownRecordId;
   bool _avatarPrecached = false;
@@ -36,6 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _mobilePageController = PageController(initialPage: _mobileTabIndex);
     widget.controller.addListener(_onControllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkCompletionDialog();
@@ -62,8 +67,64 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _mobilePageController.dispose();
     widget.controller.removeListener(_onControllerChanged);
     super.dispose();
+  }
+
+  PageController _ensureMobilePageController() {
+    if (!_mobilePageController.hasClients &&
+        _mobilePageController.initialPage != _mobileTabIndex) {
+      _mobilePageController.dispose();
+      _mobilePageController = PageController(initialPage: _mobileTabIndex);
+    }
+    return _mobilePageController;
+  }
+
+  Future<void> _selectMobileTab(int index) async {
+    final targetIndex = index.clamp(0, 2);
+    if (_mobileTabIndex != targetIndex) {
+      HapticFeedback.selectionClick();
+      setState(() => _mobileTabIndex = targetIndex);
+    }
+    if (!_mobilePageController.hasClients) return;
+
+    final currentPage = _mobilePageController.page?.round();
+    if (currentPage == targetIndex && !_isAnimatingMobileTab) {
+      return;
+    }
+
+    final token = ++_mobileAnimationToken;
+    _isAnimatingMobileTab = true;
+    try {
+      await _mobilePageController.animateToPage(
+        targetIndex,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    } finally {
+      if (mounted && token == _mobileAnimationToken) {
+        _isAnimatingMobileTab = false;
+      }
+    }
+  }
+
+  void _onMobilePageChanged(int index) {
+    if (_isAnimatingMobileTab || _mobileTabIndex == index) return;
+    setState(() => _mobileTabIndex = index);
+  }
+
+  bool _handleMobileScrollEnd(ScrollEndNotification notification) {
+    if (notification.depth != 0 || !_mobilePageController.hasClients) {
+      return false;
+    }
+    if (!_isAnimatingMobileTab) {
+      final settledPage = _mobilePageController.page?.round();
+      if (settledPage != null && settledPage != _mobileTabIndex) {
+        setState(() => _mobileTabIndex = settledPage);
+      }
+    }
+    return false;
   }
 
   void _onControllerChanged() {
@@ -205,65 +266,73 @@ class _HomeScreenState extends State<HomeScreen> {
             defaultTargetPlatform == TargetPlatform.macOS ||
             defaultTargetPlatform == TargetPlatform.linux);
 
-    return AnimatedBuilder(
-      animation: widget.controller,
-      builder: (context, _) {
-        final controller = widget.controller;
-        final summary = controller.computeWorkoutSummary();
-        final snackBarController = AppSnackBarScope.maybeOf(context);
-        final hasActiveSnackBar = snackBarController?.hasActive ?? false;
+    final controller = widget.controller;
+    final snackBarController = AppSnackBarScope.maybeOf(context);
+    final hasActiveSnackBar = snackBarController?.hasActive ?? false;
 
-        return PopScope(
-          canPop: !hasActiveSnackBar,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) {
-              snackBarController?.dismissCurrent();
-            }
-          },
-          child: FocusScope(
-            autofocus: true,
-            onKeyEvent: _handleKeyEvent,
-            child: LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 900;
+    return PopScope(
+      canPop: !hasActiveSnackBar,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          snackBarController?.dismissCurrent();
+        }
+      },
+      child: FocusScope(
+        autofocus: true,
+        onKeyEvent: _handleKeyEvent,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 900;
 
-              return Scaffold(
-                appBar: AppBar(
-                  title: Row(
-                    children: [
-                      Icon(
-                        Icons.directions_run_rounded,
-                        color: Theme.of(context).colorScheme.primary,
+            return Scaffold(
+              appBar: AppBar(
+                title: Row(
+                  children: [
+                    Icon(
+                      Icons.directions_run_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    const Flexible(
+                      child: Text(
+                        '运动打卡',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w700),
                       ),
-                      const SizedBox(width: 8),
-                      const Flexible(
-                        child: Text(
-                          '运动打卡',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
+                    ),
+                    SelectedListenableBuilder<
+                      ({bool visible, int displaySeconds, bool isPaused})
+                    >(
+                      listenable: controller,
+                      selector: () => (
+                        visible:
+                            !isWide &&
+                            _mobileTabIndex != 0 &&
+                            (controller.isRunning || controller.isPaused),
+                        displaySeconds: controller.displaySeconds,
+                        isPaused: controller.isPaused,
                       ),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        child: (!isWide &&
-                                _mobileTabIndex != 0 &&
-                                (controller.isRunning || controller.isPaused))
-                            ? Padding(
-                                padding: const EdgeInsets.only(left: 8),
-                                child: _MiniRunningPill(
-                                  displaySeconds: controller.displaySeconds,
-                                  isPaused: controller.isPaused,
-                                  onTap: () =>
-                                      setState(() => _mobileTabIndex = 0),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
+                      builder: (context, pill, _) {
+                        return AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          child: pill.visible
+                              ? Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: _MiniRunningPill(
+                                    displaySeconds: pill.displaySeconds,
+                                    isPaused: pill.isPaused,
+                                    onTap: () => _selectMobileTab(0),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        );
+                      },
+                    ),
+                  ],
+                ),
                   actions: [
                     if (isDesktopPlatform)
                       const Padding(
@@ -364,34 +433,42 @@ class _HomeScreenState extends State<HomeScreen> {
                                       20,
                                       4,
                                     ),
-                                    child: SegmentedButton<int>(
-                                      selected: {_desktopRightTabIndex},
-                                      onSelectionChanged: (values) {
-                                        setState(
-                                          () => _desktopRightTabIndex =
-                                              values.first,
+                                    child: SelectedListenableBuilder<int>(
+                                      listenable: controller,
+                                      selector: () => controller.structureVersion,
+                                      builder: (context, _, _) {
+                                        final summary =
+                                            controller.computeWorkoutSummary();
+                                        return SegmentedButton<int>(
+                                          selected: {_desktopRightTabIndex},
+                                          onSelectionChanged: (values) {
+                                            setState(
+                                              () => _desktopRightTabIndex =
+                                                  values.first,
+                                            );
+                                          },
+                                          segments: [
+                                            ButtonSegment<int>(
+                                              value: 0,
+                                              icon: const Icon(
+                                                Icons.history_rounded,
+                                              ),
+                                              label: Text(
+                                                '运动记录 (${controller.records.length})',
+                                              ),
+                                            ),
+                                            ButtonSegment<int>(
+                                              value: 1,
+                                              icon: const Icon(
+                                                Icons.local_fire_department_rounded,
+                                              ),
+                                              label: Text(
+                                                '打卡成就 (${summary.unlockedBadgeCount}/${summary.badges.length})',
+                                              ),
+                                            ),
+                                          ],
                                         );
                                       },
-                                      segments: [
-                                        ButtonSegment<int>(
-                                          value: 0,
-                                          icon: const Icon(
-                                            Icons.history_rounded,
-                                          ),
-                                          label: Text(
-                                            '运动记录 (${controller.records.length})',
-                                          ),
-                                        ),
-                                        ButtonSegment<int>(
-                                          value: 1,
-                                          icon: const Icon(
-                                            Icons.local_fire_department_rounded,
-                                          ),
-                                          label: Text(
-                                            '打卡成就 (${summary.unlockedBadgeCount}/${summary.badges.length})',
-                                          ),
-                                        ),
-                                      ],
                                     ),
                                   ),
                                   Expanded(
@@ -408,74 +485,116 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         )
-                      : AnimatedIndexedStack(
-                          index: _mobileTabIndex,
-                          children: [
-                            TimerPane(
-                              controller: controller,
-                              onOpenMotivation: () =>
-                                  setState(() => _mobileTabIndex = 1),
-                            ),
-                            MotivationPane(controller: controller),
-                            RecordsPane(
-                              controller: controller,
-                              onRecordApplied: () =>
-                                  setState(() => _mobileTabIndex = 0),
-                            ),
-                          ],
+                      : NotificationListener<ScrollEndNotification>(
+                          onNotification: _handleMobileScrollEnd,
+                          child: Builder(
+                            builder: (context) {
+                              final pageController =
+                                  _ensureMobilePageController();
+                              final pages = <Widget>[
+                                TimerPane(
+                                  controller: controller,
+                                  onOpenMotivation: () => _selectMobileTab(1),
+                                ),
+                                MotivationPane(controller: controller),
+                                RecordsPane(
+                                  controller: controller,
+                                  onRecordApplied: () => _selectMobileTab(0),
+                                ),
+                              ];
+                              return PageView(
+                                key: const ValueKey('mobile_tab_page_view'),
+                                controller: pageController,
+                                onPageChanged: _onMobilePageChanged,
+                                children: [
+                                  for (var i = 0; i < pages.length; i++)
+                                    KeepAlivePage(
+                                      child: ParallaxScalePage(
+                                        pageController: pageController,
+                                        index: i,
+                                        fallbackIndex: _mobileTabIndex,
+                                        child: pages[i],
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
                         ),
                 ),
                 bottomNavigationBar: isWide
                     ? null
-                    : NavigationBar(
-                        selectedIndex: _mobileTabIndex,
-                        onDestinationSelected: (index) =>
-                            setState(() => _mobileTabIndex = index),
-                        destinations: [
-                          const NavigationDestination(
-                            icon: Icon(Icons.fitness_center_outlined),
-                            selectedIcon: Icon(Icons.fitness_center_rounded),
-                            label: '运动',
-                          ),
-                          NavigationDestination(
-                            icon: Badge(
-                              isLabelVisible: summary.currentStreak > 0,
-                              label: Text('${summary.currentStreak}天'),
-                              child: const Icon(
-                                Icons.local_fire_department_outlined,
+                    : SelectedListenableBuilder<int>(
+                        listenable: controller,
+                        selector: () => controller.structureVersion,
+                        builder: (context, _, _) {
+                          final summary = controller.computeWorkoutSummary();
+                          final navSpecs = [
+                            (
+                              label: '运动',
+                              icon: Icons.fitness_center_outlined,
+                              selectedIcon: Icons.fitness_center_rounded,
+                              showBadge: false,
+                              badgeLabel: null as String?,
+                              anchorKey: _navPillAnchorKey,
+                            ),
+                            (
+                              label: '打卡',
+                              icon: Icons.local_fire_department_outlined,
+                              selectedIcon: Icons.local_fire_department_rounded,
+                              showBadge: summary.currentStreak > 0,
+                              badgeLabel: '${summary.currentStreak}天',
+                              anchorKey: null as GlobalKey?,
+                            ),
+                            (
+                              label: '记录',
+                              icon: Icons.history_outlined,
+                              selectedIcon: Icons.history_rounded,
+                              showBadge: controller.records.isNotEmpty,
+                              badgeLabel: '${controller.records.length}',
+                              anchorKey: null as GlobalKey?,
+                            ),
+                          ];
+                          return SlidingNavPillBar(
+                            pageController: _mobilePageController,
+                            selectedIndex: _mobileTabIndex,
+                            destinationCount: navSpecs.length,
+                            pillAnchorKey: _navPillAnchorKey,
+                            child: NavigationBar(
+                              height: 80,
+                              backgroundColor: Colors.transparent,
+                              surfaceTintColor: Colors.transparent,
+                              elevation: 0,
+                              indicatorColor: Colors.transparent,
+                              maintainBottomViewPadding: false,
+                              animationDuration: const Duration(
+                                milliseconds: 300,
                               ),
+                              selectedIndex: _mobileTabIndex,
+                              onDestinationSelected: _selectMobileTab,
+                              destinations: [
+                                for (var i = 0; i < navSpecs.length; i++)
+                                  NavigationDestination(
+                                    icon: AnimatedNavBarIcon(
+                                      key: navSpecs[i].anchorKey,
+                                      selected: _mobileTabIndex == i,
+                                      icon: navSpecs[i].icon,
+                                      selectedIcon: navSpecs[i].selectedIcon,
+                                      showBadge: navSpecs[i].showBadge,
+                                      badgeLabel: navSpecs[i].badgeLabel,
+                                    ),
+                                    label: navSpecs[i].label,
+                                  ),
+                              ],
                             ),
-                            selectedIcon: Badge(
-                              isLabelVisible: summary.currentStreak > 0,
-                              label: Text('${summary.currentStreak}天'),
-                              child: const Icon(
-                                Icons.local_fire_department_rounded,
-                              ),
-                            ),
-                            label: '打卡',
-                          ),
-                          NavigationDestination(
-                            icon: Badge(
-                              isLabelVisible: controller.records.isNotEmpty,
-                              label: Text('${controller.records.length}'),
-                              child: const Icon(Icons.history_outlined),
-                            ),
-                            selectedIcon: Badge(
-                              isLabelVisible: controller.records.isNotEmpty,
-                              label: Text('${controller.records.length}'),
-                              child: const Icon(Icons.history_rounded),
-                            ),
-                            label: '记录',
-                          ),
-                        ],
+                          );
+                        },
                       ),
               );
             },
           ),
         ),
       );
-      },
-    );
   }
 }
 

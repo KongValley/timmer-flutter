@@ -1,4 +1,4 @@
-package com.timmer.timmer_flutter
+package com.kongvalley.sportcheckin
 
 import android.app.Activity
 import android.content.Context

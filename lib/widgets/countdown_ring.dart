@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/timer_snapshot.dart';
@@ -13,6 +14,7 @@ class CountdownRing extends StatelessWidget {
     required this.displaySeconds,
     required this.plannedSeconds,
     required this.progress,
+    this.progressListenable,
     required this.state,
     required this.estimatedEndTime,
     this.onTapWhenIdle,
@@ -26,6 +28,7 @@ class CountdownRing extends StatelessWidget {
   final int displaySeconds;
   final int plannedSeconds;
   final double progress;
+  final ValueListenable<double>? progressListenable;
   final TimerRunState state;
   final DateTime? estimatedEndTime;
   final VoidCallback? onTapWhenIdle;
@@ -164,7 +167,10 @@ class CountdownRing extends StatelessWidget {
                     height: size,
                     child: _SmoothRingTransition(
                       progress: progress,
+                      progressListenable: progressListenable,
+                      plannedSeconds: plannedSeconds,
                       isRunning: state == TimerRunState.running,
+                      isPaused: state == TimerRunState.paused,
                       trackColor: colorScheme.surfaceContainerHighest.withValues(
                         alpha: 0.75,
                       ),
@@ -308,7 +314,10 @@ class CountdownRing extends StatelessWidget {
 class _SmoothRingTransition extends StatefulWidget {
   const _SmoothRingTransition({
     required this.progress,
+    required this.progressListenable,
+    required this.plannedSeconds,
     required this.isRunning,
+    required this.isPaused,
     required this.trackColor,
     required this.ringColor,
     required this.isCompleted,
@@ -316,7 +325,10 @@ class _SmoothRingTransition extends StatefulWidget {
   });
 
   final double progress;
+  final ValueListenable<double>? progressListenable;
+  final int plannedSeconds;
   final bool isRunning;
+  final bool isPaused;
   final Color trackColor;
   final Color ringColor;
   final bool isCompleted;
@@ -330,22 +342,30 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
     with TickerProviderStateMixin {
   late final AnimationController _progressController;
   late final AnimationController _colorController;
+  late final ValueNotifier<double> _renderedProgress;
+
   late double _fromProgress;
   late double _toProgress;
   late Curve _progressCurve;
+  late double _lastInputTarget;
   late Color _fromColor;
   late Color _toColor;
 
   @override
   void initState() {
     super.initState();
-    _fromProgress = widget.progress;
-    _toProgress = widget.progress;
+    final initial = (widget.progressListenable?.value ?? widget.progress)
+        .clamp(0.0, 1.0);
+    _fromProgress = initial;
+    _toProgress = initial;
+    _lastInputTarget = initial;
     _progressCurve = Curves.linear;
+    _renderedProgress = ValueNotifier<double>(initial);
     _progressController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 260),
     )..value = 1.0;
+    _progressController.addListener(_onProgressFrame);
 
     _fromColor = widget.ringColor;
     _toColor = widget.ringColor;
@@ -353,23 +373,32 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
       vsync: this,
       duration: const Duration(milliseconds: 260),
     )..value = 1.0;
+
+    widget.progressListenable?.addListener(_onExternalProgressChanged);
   }
 
   @override
   void didUpdateWidget(covariant _SmoothRingTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.progress != oldWidget.progress) {
-      final currentVal = _currentProgress();
-      final delta = oldWidget.progress - widget.progress;
-      final isSteadyTick =
-          widget.isRunning && delta > 0 && delta <= 0.12;
-      _fromProgress = currentVal;
-      _toProgress = widget.progress;
-      _progressCurve = isSteadyTick ? Curves.linear : Curves.easeOutCubic;
-      _progressController.duration = isSteadyTick
-          ? const Duration(milliseconds: 110)
-          : const Duration(milliseconds: 240);
-      _progressController.forward(from: 0.0);
+    if (widget.progressListenable != oldWidget.progressListenable) {
+      oldWidget.progressListenable?.removeListener(_onExternalProgressChanged);
+      widget.progressListenable?.addListener(_onExternalProgressChanged);
+    }
+
+    final nextTarget = (widget.progressListenable?.value ?? widget.progress)
+        .clamp(0.0, 1.0);
+    final phaseChanged =
+        widget.plannedSeconds != oldWidget.plannedSeconds ||
+        widget.isCompleted != oldWidget.isCompleted;
+    final stateStarted = !oldWidget.isRunning && widget.isRunning;
+    final stateEnded = oldWidget.isRunning && !widget.isRunning;
+
+    if (phaseChanged || stateEnded) {
+      _applyProgressTarget(nextTarget, forceUpdate: true);
+    } else if (stateStarted) {
+      _startContinuousSweep(nextTarget);
+    } else if (widget.progress != oldWidget.progress) {
+      _applyProgressTarget(nextTarget);
     }
 
     if (widget.ringColor != oldWidget.ringColor) {
@@ -379,9 +408,94 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
     }
   }
 
-  double _currentProgress() {
+  void _onExternalProgressChanged() {
+    final value = widget.progressListenable?.value;
+    if (value == null) return;
+    _applyProgressTarget(value);
+  }
+
+  void _onProgressFrame() {
     final t = _progressCurve.transform(_progressController.value);
-    return _fromProgress + (_toProgress - _fromProgress) * t;
+    _renderedProgress.value =
+        (_fromProgress + (_toProgress - _fromProgress) * t).clamp(0.0, 1.0);
+  }
+
+  void _animateProgress({
+    required double from,
+    required double to,
+    required Duration duration,
+    required Curve curve,
+  }) {
+    if ((to - from).abs() < 1e-7) {
+      _progressController.stop();
+      _renderedProgress.value = to;
+      return;
+    }
+    _fromProgress = from;
+    _toProgress = to;
+    _progressCurve = curve;
+    _progressController.duration = duration;
+    _progressController.forward(from: 0.0);
+  }
+
+  void _startContinuousSweep(double target) {
+    _lastInputTarget = target;
+    if (!widget.isRunning || widget.plannedSeconds <= 0) {
+      _applyProgressTarget(target, forceUpdate: true);
+      return;
+    }
+    final current = _renderedProgress.value;
+    final lookAhead = (target - 0.26 / widget.plannedSeconds).clamp(0.0, 1.0);
+    _animateProgress(
+      from: current,
+      to: math.min(current, lookAhead),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.linear,
+    );
+  }
+
+  void _applyProgressTarget(double rawTarget, {bool forceUpdate = false}) {
+    final target = rawTarget.clamp(0.0, 1.0);
+    final inputChanged = (target - _lastInputTarget).abs() >= 1e-7;
+    if (!forceUpdate && !inputChanged) return;
+    _lastInputTarget = target;
+
+    final current = _renderedProgress.value;
+    if (widget.isRunning && widget.plannedSeconds > 0 && !forceUpdate) {
+      // Countdown progress moves monotonically downward from 1.0 -> 0.0.
+      final delta = current - target;
+      if (delta < -0.005 || delta > 0.05) {
+        _animateProgress(
+          from: current,
+          to: target,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+        return;
+      }
+      final lookAhead = (target - 0.26 / widget.plannedSeconds).clamp(0.0, 1.0);
+      _animateProgress(
+        from: current,
+        to: math.min(current, lookAhead),
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.linear,
+      );
+      return;
+    }
+
+    if (widget.isPaused &&
+        !forceUpdate &&
+        (target - current).abs() < 0.05) {
+      _progressController.stop();
+      return;
+    }
+
+    _animateProgress(
+      from: current,
+      to: target,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   Color _currentColor() {
@@ -391,40 +505,44 @@ class _SmoothRingTransitionState extends State<_SmoothRingTransition>
 
   @override
   void dispose() {
+    widget.progressListenable?.removeListener(_onExternalProgressChanged);
     _progressController.dispose();
     _colorController.dispose();
+    _renderedProgress.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([_progressController, _colorController]),
-      child: widget.child,
-      builder: (context, child) {
-        return CustomPaint(
-          painter: _RingPainter(
-            progress: _currentProgress(),
-            trackColor: widget.trackColor,
-            progressColor: _currentColor(),
-            isCompleted: widget.isCompleted,
-          ),
-          child: child,
-        );
-      },
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _colorController,
+        child: widget.child,
+        builder: (context, child) {
+          return CustomPaint(
+            painter: _RingPainter(
+              progressListenable: _renderedProgress,
+              trackColor: widget.trackColor,
+              progressColor: _currentColor(),
+              isCompleted: widget.isCompleted,
+            ),
+            child: child,
+          );
+        },
+      ),
     );
   }
 }
 
 class _RingPainter extends CustomPainter {
   _RingPainter({
-    required this.progress,
+    required this.progressListenable,
     required this.trackColor,
     required this.progressColor,
     required this.isCompleted,
-  });
+  }) : super(repaint: progressListenable);
 
-  final double progress;
+  final ValueListenable<double> progressListenable;
   final Color trackColor;
   final Color progressColor;
   final bool isCompleted;
@@ -452,7 +570,7 @@ class _RingPainter extends CustomPainter {
       return;
     }
 
-    final clamped = progress.clamp(0.0, 1.0);
+    final clamped = progressListenable.value.clamp(0.0, 1.0);
     if (clamped <= 0) return;
 
     final progressPaint = Paint()
@@ -470,7 +588,7 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RingPainter oldDelegate) {
-    return oldDelegate.progress != progress ||
+    return oldDelegate.progressListenable != progressListenable ||
         oldDelegate.trackColor != trackColor ||
         oldDelegate.progressColor != progressColor ||
         oldDelegate.isCompleted != isCompleted;

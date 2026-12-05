@@ -754,6 +754,35 @@ void main() {
       expect(fakeDisplay.openSettingsCount, 1);
     },
   );
+
+  test(
+    'steady ticks update progressListenable without bumping structureVersion',
+    () async {
+      await controller.setCustomDuration(const Duration(seconds: 10));
+      final baseVersion = controller.structureVersion;
+
+      await controller.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.structureVersion, greaterThan(baseVersion));
+      expect(controller.progressListenable.value, 1.0);
+
+      final runningVersion = controller.structureVersion;
+      currentTime = currentTime.add(const Duration(milliseconds: 200));
+      await controller.tick();
+      expect(controller.structureVersion, runningVersion);
+      expect(controller.progressListenable.value, closeTo(0.98, 1e-6));
+
+      currentTime = currentTime.add(const Duration(seconds: 1));
+      await controller.tick();
+      expect(controller.structureVersion, runningVersion);
+      expect(controller.displaySeconds, 9);
+      expect(controller.progressListenable.value, closeTo(0.88, 1e-6));
+
+      // State transition (pause / completion) must increment structureVersion.
+      await controller.pause();
+      expect(controller.structureVersion, greaterThan(runningVersion));
+    },
+  );
 }
 
 class _FakeDisplayRefreshService implements DisplayRefreshService {

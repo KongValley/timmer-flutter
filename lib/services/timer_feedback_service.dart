@@ -9,7 +9,7 @@ abstract class TimerFeedbackService {
 
 class PlatformTimerFeedbackService implements TimerFeedbackService {
   static const MethodChannel _channel = MethodChannel(
-    'com.timmer.timmer_flutter/alert',
+    'com.kongvalley.sportcheckin/alert',
   );
 
   @override

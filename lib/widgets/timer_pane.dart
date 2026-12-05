@@ -244,6 +244,14 @@ class TimerPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return SelectedListenableBuilder<int>(
+      listenable: controller,
+      selector: () => controller.structureVersion,
+      builder: (context, _, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final canEditDuration = controller.isIdle || controller.isCompleted;
@@ -417,27 +425,40 @@ class TimerPane extends StatelessWidget {
                               )
                             : const SizedBox.shrink(),
                       ),
-                      CountdownRing(
-                        displaySeconds: controller.displaySeconds,
-                        plannedSeconds: controller.plannedSeconds,
-                        progress: controller.progress,
-                        state: controller.state,
-                        estimatedEndTime: controller.estimatedEndTime,
-                        isShuttleMode: controller.isShuttleMode,
-                        activePhaseTitle: controller.currentShuttleStep?.title,
-                        nextPhaseSummary: controller.nextShuttleStep == null
-                            ? null
-                            : '下一段：${controller.nextShuttleStep!.title} ${DurationFormatter.formatHumanDuration(controller.nextShuttleStep!.durationSeconds)}',
-                        roundLabel: controller.isShuttleMode
-                            ? (controller.shuttleLoopCount == 0
-                                  ? '第 ${controller.currentRound} 轮 · 无限循环'
-                                  : '第 ${controller.currentRound}/${controller.shuttleLoopCount} 轮')
-                            : null,
-                        totalElapsedSeconds:
-                            controller.totalShuttleElapsedSeconds,
-                        onTapWhenIdle: canEditDuration
-                            ? () => _pickCustomDuration(context)
-                            : null,
+                      SelectedListenableBuilder<
+                        ({int displaySeconds, int totalElapsedSeconds})
+                      >(
+                        listenable: controller,
+                        selector: () => (
+                          displaySeconds: controller.displaySeconds,
+                          totalElapsedSeconds:
+                              controller.totalShuttleElapsedSeconds,
+                        ),
+                        builder: (context, timing, _) {
+                          return CountdownRing(
+                            displaySeconds: timing.displaySeconds,
+                            plannedSeconds: controller.plannedSeconds,
+                            progress: controller.progress,
+                            progressListenable: controller.progressListenable,
+                            state: controller.state,
+                            estimatedEndTime: controller.estimatedEndTime,
+                            isShuttleMode: controller.isShuttleMode,
+                            activePhaseTitle:
+                                controller.currentShuttleStep?.title,
+                            nextPhaseSummary: controller.nextShuttleStep == null
+                                ? null
+                                : '下一段：${controller.nextShuttleStep!.title} ${DurationFormatter.formatHumanDuration(controller.nextShuttleStep!.durationSeconds)}',
+                            roundLabel: controller.isShuttleMode
+                                ? (controller.shuttleLoopCount == 0
+                                      ? '第 ${controller.currentRound} 轮 · 无限循环'
+                                      : '第 ${controller.currentRound}/${controller.shuttleLoopCount} 轮')
+                                : null,
+                            totalElapsedSeconds: timing.totalElapsedSeconds,
+                            onTapWhenIdle: canEditDuration
+                                ? () => _pickCustomDuration(context)
+                                : null,
+                          );
+                        },
                       ),
                       const SizedBox(height: 8),
 
@@ -515,30 +536,46 @@ class TimerPane extends StatelessWidget {
                       ),
 
                       // Primary action controls
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, anim) {
-                            return FadeTransition(
-                              opacity: anim,
-                              child: ScaleTransition(
-                                scale: Tween<double>(
-                                  begin: 0.95,
-                                  end: 1.0,
-                                ).animate(anim),
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: KeyedSubtree(
-                            key: ValueKey(controller.state),
-                            child: _buildActionRow(context),
-                          ),
+                      SelectedListenableBuilder<
+                        ({
+                          TimerRunState state,
+                          bool canCompleteEarly,
+                          bool isShuttle,
+                        })
+                      >(
+                        listenable: controller,
+                        selector: () => (
+                          state: controller.state,
+                          canCompleteEarly: controller.canCompleteEarly,
+                          isShuttle: controller.isShuttleMode,
                         ),
+                        builder: (context, actionState, _) {
+                          return AnimatedSize(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 220),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, anim) {
+                                return FadeTransition(
+                                  opacity: anim,
+                                  child: ScaleTransition(
+                                    scale: Tween<double>(
+                                      begin: 0.95,
+                                      end: 1.0,
+                                    ).animate(anim),
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: KeyedSubtree(
+                                key: ValueKey(actionState.state),
+                                child: _buildActionRow(context),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),

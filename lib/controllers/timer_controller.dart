@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter/material.dart';
 
 import '../models/shuttle_step.dart';
@@ -34,6 +36,17 @@ class TimerStats {
 }
 
 class TimerController extends ChangeNotifier {
+  final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
+  int _structureVersion = 0;
+  bool _isTickOnly = false;
+
+  /// Emits smooth progress (`0.0..1.0`) updates without forcing non-ring widgets
+  /// to rebuild on every sub-second tick.
+  ValueListenable<double> get progressListenable => _progressNotifier;
+
+  /// Increments whenever structural state (mode, presets, records, status,
+  /// title/note, settings, or phase) changes, staying unchanged on steady ticks.
+  int get structureVersion => _structureVersion;
   TimerController({
     required this._storage,
     TimerFeedbackService? feedbackService,
@@ -853,7 +866,7 @@ class TimerController extends ChangeNotifier {
         await _completeTimer(completedAt: _targetEnd!, playAlert: true);
       }
     } else {
-      _safeNotifyListeners();
+      _safeNotifyTickOnly();
       final bucket = (progress * 20).floor();
       if (bucket != _lastIslandProgressBucket) {
         await _syncLiveIsland();
@@ -1645,9 +1658,28 @@ class TimerController extends ChangeNotifier {
     return '${_now().microsecondsSinceEpoch}_$_idSequence';
   }
 
+  @override
+  void notifyListeners() {
+    _progressNotifier.value = progress;
+    if (!_isTickOnly) {
+      _structureVersion++;
+    }
+    super.notifyListeners();
+  }
+
   void _safeNotifyListeners() {
     if (!_disposed) {
       notifyListeners();
+    }
+  }
+
+  void _safeNotifyTickOnly() {
+    if (_disposed) return;
+    _isTickOnly = true;
+    try {
+      notifyListeners();
+    } finally {
+      _isTickOnly = false;
     }
   }
 
@@ -1659,6 +1691,7 @@ class TimerController extends ChangeNotifier {
     if (_ownsLiveIsland) {
       _liveIsland.dispose();
     }
+    _progressNotifier.dispose();
     super.dispose();
   }
 }

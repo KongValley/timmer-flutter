@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'controllers/timer_controller.dart';
 import 'screens/home_screen.dart';
+import 'widgets/motion_widgets.dart';
 import 'services/timer_storage_service.dart';
 import 'theme/app_theme.dart';
 import 'utils/app_snack_bar.dart';
@@ -42,16 +43,17 @@ class _TimmerAppState extends State<TimmerApp> {
   Widget build(BuildContext context) {
     return AppSnackBarScope(
       controller: _snackBarController,
-      child: AnimatedBuilder(
-        animation: widget.controller,
-        builder: (context, _) {
+      child: SelectedListenableBuilder<ThemeMode>(
+        listenable: widget.controller,
+        selector: () => widget.controller.themeMode,
+        builder: (context, themeMode, _) {
           return MaterialApp(
             scaffoldMessengerKey: _snackBarController.messengerKey,
             title: '运动打卡',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),
-            themeMode: widget.controller.themeMode,
+            themeMode: themeMode,
             home: HomeScreen(controller: widget.controller),
           );
         },

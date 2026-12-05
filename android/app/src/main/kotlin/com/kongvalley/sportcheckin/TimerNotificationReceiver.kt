@@ -1,4 +1,4 @@
-package com.timmer.timmer_flutter
+package com.kongvalley.sportcheckin
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -22,10 +22,10 @@ class TimerNotificationReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_PAUSE = "com.timmer.timmer_flutter.ACTION_TIMER_PAUSE"
-        const val ACTION_RESUME = "com.timmer.timmer_flutter.ACTION_TIMER_RESUME"
-        const val ACTION_NEXT_STEP = "com.timmer.timmer_flutter.ACTION_TIMER_NEXT_STEP"
-        const val ACTION_FINISH = "com.timmer.timmer_flutter.ACTION_TIMER_FINISH"
+        const val ACTION_PAUSE = "com.kongvalley.sportcheckin.ACTION_TIMER_PAUSE"
+        const val ACTION_RESUME = "com.kongvalley.sportcheckin.ACTION_TIMER_RESUME"
+        const val ACTION_NEXT_STEP = "com.kongvalley.sportcheckin.ACTION_TIMER_NEXT_STEP"
+        const val ACTION_FINISH = "com.kongvalley.sportcheckin.ACTION_TIMER_FINISH"
 
         @Volatile
         var actionListener: ((String) -> Unit)? = null

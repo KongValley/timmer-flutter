@@ -1,4 +1,4 @@
-package com.timmer.timmer_flutter
+package com.kongvalley.sportcheckin
 
 import android.Manifest
 import android.annotation.SuppressLint

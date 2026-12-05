@@ -92,7 +92,7 @@ class MethodChannelDisplayRefreshService implements DisplayRefreshService {
   MethodChannelDisplayRefreshService();
 
   static const MethodChannel _channel = MethodChannel(
-    'com.timmer.timmer_flutter/display',
+    'com.kongvalley.sportcheckin/display',
   );
 
   bool get _isAndroid =>

@@ -129,6 +129,14 @@ class _RecordsPaneState extends State<RecordsPane> {
 
   @override
   Widget build(BuildContext context) {
+    return SelectedListenableBuilder<int>(
+      listenable: widget.controller,
+      selector: () => widget.controller.structureVersion,
+      builder: (context, _, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final stats = widget.controller.computeStats();

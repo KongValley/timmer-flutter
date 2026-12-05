@@ -24,7 +24,7 @@ class AboutScreen extends StatelessWidget {
   final TimerController? controller;
 
   static const String appName = '运动打卡 · Timmer Flutter';
-  static const String appVersion = 'v1.3.0';
+  static const String appVersion = 'v1.4.0';
   static const String appLogoAsset = 'assets/images/app_poster_logo.png';
   static const String githubName = '大鹏';
   static const String githubUsername = 'KongValley';
@@ -678,16 +678,20 @@ class _DisplayRefreshSettingsCardState
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return AnimatedBuilder(
-      animation: widget.controller,
-      builder: (context, _) {
+    return SelectedListenableBuilder<int>(
+      listenable: widget.controller,
+      selector: () => widget.controller.structureVersion,
+      builder: (context, _, _) {
         final mode = widget.controller.displayRefreshMode;
         final info = widget.controller.displayRefreshInfo;
         final maxHz = info.maxSupportedRefreshRate.round();
+        final actualHz = info.currentRefreshRate.round();
         final targetHz = info.targetRefreshRate.round();
         final supportedText = info.supportedRefreshRates
             .map((r) => '${r.round()}Hz')
             .join(' / ');
+        final isCappedBySystem =
+            actualHz > 0 && targetHz >= 119 && actualHz < targetHz - 5;
 
         return Card(
           key: const Key('card_display_refresh_settings'),
@@ -794,21 +798,26 @@ class _DisplayRefreshSettingsCardState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (supportedText.isNotEmpty || targetHz > 0)
+                      if (supportedText.isNotEmpty || targetHz > 0 || actualHz > 0)
                         Text(
                           [
                             if (supportedText.isNotEmpty) '支持：$supportedText',
                             if (targetHz > 0) '当前申请：${targetHz}Hz',
+                            if (actualHz > 0) '屏幕实际：${actualHz}Hz',
                           ].join(' · '),
                           style: theme.textTheme.labelSmall?.copyWith(
-                            color: colorScheme.primary,
+                            color: isCappedBySystem
+                                ? colorScheme.tertiary
+                                : colorScheme.primary,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                      if (supportedText.isNotEmpty || targetHz > 0)
+                      if (supportedText.isNotEmpty || targetHz > 0 || actualHz > 0)
                         const SizedBox(height: 4),
                       Text(
-                        '若澎湃OS 高刷列表显示「跟随应用内设置」，应用将按上述挡位向系统与 SurfaceFlinger 请求高刷新率；系统温控/静态省电时仍可能由系统调度降频。',
+                        isCappedBySystem
+                            ? '当前已向系统与 SurfaceFlinger 申请 ${targetHz}Hz，但检测到系统电源/场景调度当前限制实际输出为 ${actualHz}Hz；若高刷列表中显示「跟随应用内设置」且游戏加速/云控锁帧，需在系统侧解除限制后方可解锁原生 ${targetHz}Hz。'
+                            : '若澎湃OS 高刷列表显示「跟随应用内设置」，应用将按上述挡位向系统与 SurfaceFlinger 请求高刷新率；系统温控/静态省电时仍可能由系统调度降频。',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                           height: 1.4,

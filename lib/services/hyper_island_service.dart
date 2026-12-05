@@ -164,7 +164,7 @@ class MethodChannelLiveIslandService implements LiveIslandService {
   MethodChannelLiveIslandService();
 
   static const MethodChannel _channel = MethodChannel(
-    'com.timmer.timmer_flutter/live_island',
+    'com.kongvalley.sportcheckin/live_island',
   );
 
   final StreamController<LiveIslandAction> _actionController =
